@@ -1,0 +1,28 @@
+{
+  "agent": "local",
+  "model": "qwen2.5:7b",
+  "questions": 22,
+  "correct": 22,
+  "accuracy": 1.0,
+  "accuracy_by_category": {
+    "supplier": 1.0,
+    "exposure": 1.0,
+    "origin": 1.0,
+    "total": 1.0,
+    "recall_gap": 1.0
+  },
+  "first_submission_hallucination_rate": 0.07407407407407407,
+  "first_submission_rejections": {
+    "unsupported_number": 2
+  },
+  "claims_withheld_after_repairs": 0,
+  "statuses": {
+    "answered": 22
+  },
+  "latency_p50_s": 12.887759300065227,
+  "latency_p95_s": 99.90181476998842,
+  "input_tokens_per_answer": 3543.181818181818,
+  "output_tokens_per_answer": 180.5,
+  "tool_calls_per_answer": 1.0,
+  "failures": []
+}

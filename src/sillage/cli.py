@@ -58,10 +58,12 @@ def _ask(options: argparse.Namespace, settings: Settings) -> int:
     agent = create_agent(options.agent, settings, open_store(settings), tracer)
     result = asyncio.run(agent.ask(options.question))
     tracer.flush()
-    if result.status != "answered":
-        print({"insufficient_data": "The graph does not hold the answer."}.get(
-            result.status, f"No answer: {result.detail}"
-        ))  # fmt: skip
+    if result.status == "failed":
+        print(f"No answer: {result.detail}")
+    elif not result.claims:
+        print("No proven answer found in the graph.")
+    elif result.status == "insufficient_data":
+        print("Partial answer. This is what could be proven:")
     for claim in result.claims:
         print(f"• {claim.text}")
         for fact in claim.evidence:

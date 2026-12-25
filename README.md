@@ -105,6 +105,7 @@ HTTP server has authentication, so keep them on your machine.
 |---|---|
 | `sillage benchmark` | The verifier: does it catch corrupted claims, and accept correct ones? |
 | `sillage eval` | The model: accuracy, hallucination rate, tokens and latency on 37 questions |
+| `sillage eval --held-out` | The same, on 22 questions never used to improve the agent |
 | `sillage eval --agent reference` | Only that the pipeline works. The rules score 100% by design |
 
 The *hallucination rate* is the share of claims rejected in the first submission, before any
@@ -123,7 +124,9 @@ From [`reports/verifier_benchmark.json`](reports/verifier_benchmark.json). Corre
 | Wrong total, consistent with its derivation | 18 / 18 |
 | Changed date | 3 / 3 |
 | Reversed verdict | 3 / 3 |
+| Failed test claimed for a lot that passed | 3 / 3 |
 | Reversed negation | 23 / 23 |
+| Proof of absence borrowed from another batch | 2 / 2 |
 | Invented evidence | 29 / 29 |
 | Real evidence the agent never read | 35 / 35 |
 | No evidence | 35 / 35 |
@@ -136,11 +139,35 @@ everything a model may write.
 
 ### Model results
 
-Being measured. To run it yourself: `uv run sillage eval --output reports/local_model.json`.
+Qwen 2.5 7B on a laptop with an RTX 2050 (4 GB). One run of each set.
+
+| | Development questions | Held-out questions |
+|---|---|---|
+| Correct answers | **36 / 37** | **22 / 22** |
+| Claims rejected at the first attempt | 18% | 7% |
+| Median time per answer | 13.8 s | 12.9 s |
+| 95th percentile | 77 s | 100 s |
+| Tokens per answer (in / out) | 4,088 / 184 | 3,543 / 181 |
+| Money per answer | 0 | 0 |
+
+The one failure was an "I don't know" about data that the graph holds. No false answer was shown.
+
+- The agent was improved on the development questions: the first full run scored 31 / 37. **The
+  held-out questions were never used for that.** They ask about other lots and batches, but follow
+  the same templates, and include no lab-test or unanswerable question.
+- That first run showed two false claims as proven, such as "L-0043 failed a lab test for
+  Salmonella" about a lot that had passed. The verifier now checks test verdicts lot by lot.
+- **Freely worded questions are less reliable.** Of four tried by hand, two were answered well, one
+  was answered in part, and one got no answer although the graph holds it ("Which products were made
+  at Atelier Loire?").
+- Two runs can differ slightly, even at temperature 0.
+
+Reports: [`local_model.json`](reports/local_model.json) and
+[`local_model_held_out.json`](reports/local_model_held_out.json).
 
 ## Known limits
 
-- The verifier does not understand verbs, and does not notice an incomplete list without a count.
+- The verifier does not understand verbs, except those about test results, and does not notice an incomplete list without a count.
   These are the last two rows of the table.
 - It prefers rejecting a true claim to accepting a doubtful one.
 - The default search matches spelling, not meaning. For meaning, run `ollama pull nomic-embed-text`

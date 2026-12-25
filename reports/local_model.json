@@ -1,0 +1,42 @@
+{
+  "agent": "local",
+  "model": "qwen2.5:7b",
+  "questions": 37,
+  "correct": 36,
+  "accuracy": 0.972972972972973,
+  "accuracy_by_category": {
+    "supplier": 1.0,
+    "exposure": 1.0,
+    "origin": 1.0,
+    "total": 1.0,
+    "lab": 1.0,
+    "recall_gap": 0.75,
+    "unanswerable": 1.0
+  },
+  "first_submission_hallucination_rate": 0.18421052631578946,
+  "first_submission_rejections": {
+    "unsupported_number": 2,
+    "unknown_fact": 3,
+    "wrong_verdict": 5,
+    "unsupported_entity": 6
+  },
+  "claims_withheld_after_repairs": 0,
+  "statuses": {
+    "answered": 30,
+    "insufficient_data": 7
+  },
+  "latency_p50_s": 13.777249400038272,
+  "latency_p95_s": 77.31313019013032,
+  "input_tokens_per_answer": 4088.135135135135,
+  "output_tokens_per_answer": 184.43243243243242,
+  "tool_calls_per_answer": 1.1891891891891893,
+  "failures": [
+    {
+      "id": "recall_gap-2",
+      "status": "insufficient_data",
+      "detail": "",
+      "shown": [],
+      "withheld": []
+    }
+  ]
+}

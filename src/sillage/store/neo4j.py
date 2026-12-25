@@ -50,6 +50,8 @@ class Neo4jStore:
         self._run(
             "CREATE CONSTRAINT entity_key IF NOT EXISTS FOR (n:Entity) REQUIRE n.key IS UNIQUE"
         )
+        # An existing index keeps the vector size of the embedder it was created for.
+        self._run(f"DROP INDEX {INDEX} IF EXISTS")
         self._run(
             f"CREATE VECTOR INDEX {INDEX} IF NOT EXISTS FOR (n:Entity) ON n.embedding "
             "OPTIONS {indexConfig: {`vector.dimensions`: $dimensions, "
