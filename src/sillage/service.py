@@ -23,7 +23,7 @@ def create_agent(name: str, settings: Settings, store: GraphStore, tracer: Trace
 
     from .agents.local import LocalAgent
 
-    client = AsyncClient(host=settings.ollama_url)
+    client = AsyncClient(host=settings.ollama_url, timeout=300)
     return LocalAgent(client, target, verifier, settings.model, settings.context_tokens, tracer)
 
 

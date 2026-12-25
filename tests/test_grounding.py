@@ -111,3 +111,21 @@ def test_a_label_is_backed_by_its_relation(verifier, ledger, results, store):
     assert Reason.UNSUPPORTED_ENTITY in reasons(
         verifier, ledger, f"{other} supplied lot L-0007.", row.facts
     )
+
+
+def test_an_absence_proves_nothing_about_another_entity(verifier, store):
+    """B-0009 has no recall. B-0001 has one, whatever the evidence says about B-0009."""
+    box, book = Toolbox(store), Ledger()
+    single = box.list_relations("B-0009", "TARGETS")
+    listing = box.batches_without_recall("L-0007")
+    used = box.list_relations("L-0007", "USED_IN")
+    for result in (single, listing, used):
+        book.record(result.payload())
+    assert {row.cells["batch"] for row in listing.rows} == {"B-0009", "B-0013"}
+    zero = Derivation(op="count", result_id=single.id, column="source", value=0)
+    two = Derivation(op="count", result_id=listing.id, column="batch", value=2)
+    evidence = [row.facts[0] for row in used.rows]
+    for proof, text in ((zero, "Batch B-0009 is"), (two, "Batches B-0009 and B-0013 are")):
+        assert reasons(verifier, book, f"{text} not covered by a recall.", evidence, proof) == set()
+        for false in ("Batch B-0001 is not covered by a recall.", f"{text} covered by a recall."):
+            assert Reason.UNPROVEN_NEGATION in reasons(verifier, book, false, evidence, proof)

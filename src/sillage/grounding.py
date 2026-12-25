@@ -61,7 +61,8 @@ CODE = re.compile(r"\b[A-Z]{1,4}-\d+\b")
 DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 NUMBER = re.compile(r"\d{1,3}(?:[ ,\u00a0\u202f]\d{3})+(?:\.\d+)?(?!\d)|\d+(?:[.,]\d+)?")
 NEGATION = re.compile(
-    r"\b(no|not|none|never|neither|nor|without|cannot|aucune?|pas|jamais|sans|ni)\b|n't\b", re.I
+    r"\b(no|not|none|never|neither|nor|without|cannot|aucune?|pas|jamais|sans|ni|uncovered)\b|n't\b",
+    re.I,
 )
 CAPITALISED = re.compile(r"\b[A-Z][a-z]{2,}\b")
 NUMBER_WORDS = {
@@ -158,7 +159,12 @@ class Verifier:
                 f"{derivation.op}({derivation.column}) is {actual:g}, not {derivation.value:g}",
             )
         backing.add(actual)
-        backing.proves_absence |= actual == 0
+        if result.absence_of and result.rows:
+            backing.proves_absence = True
+            backing.absent |= {str(row.cells[result.absence_of]) for row in result.rows}
+        elif actual == 0:
+            backing.proves_absence = True
+            backing.absent |= {str(v) for v in _scalars(args) if CODE.fullmatch(str(v))}
         for value in [*_scalars(args), *derivation.where.values()]:
             self._back_with_value(backing, value)
         return None
@@ -206,9 +212,19 @@ class Verifier:
         if backing.proves_absence and not negated and 0 not in numbers_in(rest):
             violations.append(
                 Violation(
-                    Reason.UNPROVEN_NEGATION, "the count is 0 but the sentence is affirmative"
+                    Reason.UNPROVEN_NEGATION,
+                    "the evidence proves an absence but the sentence is affirmative",
                 )
             )
+        if negated and backing.absent:
+            # Proving that B-0009 has no recall says nothing about B-0001.
+            kind_of = self._toolbox.ontology.kind_of
+            kinds = {kind_of(code) for code in backing.absent}
+            violations += [
+                Violation(Reason.UNPROVEN_NEGATION, f"the absence is not proven for {code}")
+                for code in sorted(set(CODE.findall(text)) - backing.absent)
+                if kind_of(code) in kinds
+            ]
 
         for match in CAPITALISED.finditer(rest):
             starts_sentence = re.search(r"(^|[.!?:]\s)\W*$", rest[: match.start()]) is not None
@@ -228,6 +244,7 @@ class _Backing:
         self.numbers: set[float] = set()
         self.phrases: set[str] = set()
         self.proves_absence = False
+        self.absent: set[str] = set()  # the entities whose lack of something is proven
 
     def add(self, value: Value) -> None:
         if isinstance(value, (int, float)):

@@ -30,6 +30,10 @@
       "tried": 23,
       "caught": 23
     },
+    "borrowed_absence": {
+      "tried": 2,
+      "caught": 2
+    },
     "invented_evidence": {
       "tried": 29,
       "caught": 29

@@ -5,6 +5,7 @@ description = "Food-recall investigation agent whose every cited fact is proven 
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "httpx",
     "mcp",
     "neo4j",
     "ollama",

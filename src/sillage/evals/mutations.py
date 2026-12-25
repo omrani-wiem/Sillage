@@ -96,6 +96,19 @@ def reversed_negation(claim: Claim, _: Context) -> Claim | None:
     return _edit(claim, text=text) if text != claim.text else None
 
 
+def borrowed_absence(claim: Claim, context: Context) -> Claim | None:
+    """The proof is about one batch, the sentence about another one, which does have a recall."""
+    if not claim.text.startswith("No recall"):
+        return None
+    batch, lot = CODE.findall(claim.text)
+    for edge in context.store.edges_of(lot):
+        if edge.predicate == "USED_IN" and any(
+            other.predicate == "TARGETS" for other in context.store.edges_of(edge.target)
+        ):
+            return _edit(claim, text=claim.text.replace(batch, edge.target), evidence=[edge.id])
+    return None
+
+
 def invented_evidence(claim: Claim, _: Context) -> Claim | None:
     if not claim.evidence:
         return None
@@ -142,6 +155,7 @@ DETECTABLE: list[Mutation] = [
     changed_date,
     reversed_verdict,
     reversed_negation,
+    borrowed_absence,
     invented_evidence,
     guessed_evidence,
     no_evidence,

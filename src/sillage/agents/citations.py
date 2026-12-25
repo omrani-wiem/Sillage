@@ -88,9 +88,16 @@ class Citations:
         for source in claim.sources:
             reference = source.strip().strip("[]")
             match = REFERENCE.fullmatch(reference)
-            rows = self._results[match[1]]["rows"] if match and match[1] in self._results else None
+            payload = self._results.get(match[1]) if match else None
+            rows = payload["rows"] if payload else None
+            if rows and payload["absence_of"]:
+                # Each row of such a result states an absence: attach the query that proves it.
+                proof = self._totals[f"{match[1]}:count({payload['absence_of']})"]
+                if proof not in derivations:
+                    derivations.append(proof)
             if reference in self._totals:
-                derivations.append(self._totals[reference])
+                if self._totals[reference] not in derivations:
+                    derivations.append(self._totals[reference])
             elif rows and match[2] and 1 <= int(match[2]) <= len(rows):
                 evidence += rows[int(match[2]) - 1]["facts"]
             elif rows and not match[2] and not match[3]:

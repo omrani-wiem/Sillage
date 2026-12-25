@@ -1,6 +1,7 @@
 import asyncio
 import json
 
+import httpx
 import pytest
 from ollama import ChatResponse
 
@@ -26,7 +27,9 @@ class ScriptedModel:
             raise turn
         return ChatResponse(
             model="m",
-            message={"role": "assistant", **turn},
+            message={"role": "assistant", "content": turn["content"]}
+            | {"tool_calls": turn.get("tool_calls")},
+            done_reason=turn.get("done_reason", "stop"),
             prompt_eval_count=1000,
             eval_count=100,
         )
@@ -114,8 +117,17 @@ def test_the_number_of_model_calls_is_bounded(ask):
     assert result.status == "failed" and len(model.requests) == 6
 
 
-def test_a_missing_ollama_is_explained(ask):
-    result, _ = ask(ConnectionError("refused"))
+def test_a_runaway_reply_is_cut_and_retried(ask):
+    runaway = {"content": "blah " * 700, "done_reason": "length"}
+    result, model = ask(LOOKUP, DONE, runaway, final("Lot L-0007 was tested."))
+    assert model.requests[0]["options"]["num_predict"] > 0
+    assert "too long" in last(model.requests[3]) and "blah" not in str(model.requests[3])
+    assert result.status == "answered"
+
+
+@pytest.mark.parametrize("error", [ConnectionError("refused"), httpx.ReadTimeout("slow")])
+def test_a_missing_ollama_is_explained(ask, error):
+    result, _ = ask(error)
     assert result.status == "failed" and "Ollama" in result.detail
 
 
@@ -166,3 +178,11 @@ def test_langfuse_must_be_self_hosted(monkeypatch):
 
 def test_tool_results_shown_to_the_model_have_no_fact_ids(citations):
     assert all("facts" not in row for view in citations[2] for row in view["rows"])
+
+
+def test_an_absence_result_proves_the_negation_it_lists(store):
+    book = Citations()
+    result = Toolbox(store).batches_without_recall("L-0007")
+    book.register(result.payload())
+    claim = expand(book, "Q1.1", "Q1:count(batch)")
+    assert claim.evidence == result.rows[0].facts and len(claim.derivations) == 1

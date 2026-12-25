@@ -1394,6 +1394,7 @@ name = "sillage"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "httpx" },
     { name = "mcp" },
     { name = "neo4j" },
     { name = "ollama" },
@@ -1416,6 +1417,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "httpx" },
     { name = "langfuse", marker = "extra == 'observability'" },
     { name = "mcp" },
     { name = "neo4j" },

@@ -37,6 +37,8 @@ class QueryResult:
     rows: list[Row]
     # False when rows may be missing. Such a result proves neither a total nor an absence.
     complete: bool = True
+    # Set when each row says that something does not exist: the column of the entities concerned.
+    absence_of: str | None = None
 
     @property
     def id(self) -> str:
@@ -47,6 +49,7 @@ class QueryResult:
             "result_id": self.id,
             "query": {"tool": self.tool, "args": self.args},
             "complete": self.complete,
+            "absence_of": self.absence_of,
             "row_count": len(self.rows),
             "rows": [{**row.cells, "facts": row.facts} for row in self.rows],
         }
@@ -88,6 +91,7 @@ class Toolbox:
         "lab_tests",
         "trace_forward",
         "trace_back",
+        "batches_without_recall",
     )
 
     def __init__(self, store: GraphStore) -> None:
@@ -187,6 +191,15 @@ class Toolbox:
 
     def trace_back(self, key: str) -> QueryResult:
         return self._trace("trace_back", key, BACKWARD)
+
+    def batches_without_recall(self, lot: str) -> QueryResult:
+        self._node(lot, "RawLot")
+        rows = [
+            Row({"batch": edge.target, "lot": lot}, [edge.id])
+            for (edge,) in self.store.paths(lot, [Hop("USED_IN")])
+            if not self.store.paths(edge.target, [Hop("TARGETS", forward=False)])
+        ]
+        return QueryResult("batches_without_recall", {"lot": lot}, rows, absence_of="batch")
 
     def _trace(self, tool: str, key: str, chain: list[tuple[str, Hop]]) -> QueryResult:
         node = self._node(key)

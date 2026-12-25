@@ -11,6 +11,7 @@ import logging
 import time
 from typing import Any
 
+import httpx
 from mcp import Client
 from ollama import ResponseError
 from pydantic import ValidationError
@@ -30,13 +31,14 @@ Store. LabTest -TESTED_ON-> RawLot. Recall -TARGETS-> Batch. Batch -OF_PRODUCT->
 
 Key prefixes: SUP- supplier, L- raw lot, B- batch, S- shipment, ST- store, T- lab test, R- recall.
 
-First, query the graph with the tools until you have what the question asks for. Use only the \
-tools, never your own knowledge. Which tool to use:
+First, query the graph with the tools. Call only the one or two tools the question needs. Use \
+only the tools, never your own knowledge. Which tool to use:
 - one direct relation of an entity (who supplied a lot, which recall targets a batch, which \
 batches a lot went into, which shipments carried a batch): list_relations
 - everything downstream, up to the stores: trace_forward
 - everything upstream, down to the suppliers: trace_back
 - laboratory results: lab_tests
+- which batches made with a lot no recall covers: batches_without_recall
 
 When you have the data, reply DONE.\
 """
@@ -55,6 +57,11 @@ of a result, "Q1:count(store)" for a total. Each claim needs at least one.
 - If the tools did not return the answer, or returned an error for the entity in the question, set \
 status to insufficient_data and leave claims empty.\
 """
+
+# Small models sometimes repeat themselves without end. A normal answer is far below this.
+MAX_REPLY_TOKENS = 700
+MAX_QUERIES = 12
+TOO_LONG = "Your reply was cut because it was too long. Write a much shorter answer."
 
 NO_QUERY = "You have not queried the graph yet. Call a tool now."
 
@@ -85,9 +92,11 @@ class LocalAgent:
             async with Client(self._mcp_target) as mcp:
                 try:
                     await self._run(question, mcp, result)
-                except (ResponseError, ConnectionError) as error:
+                except (ResponseError, ConnectionError, httpx.HTTPError) as error:
                     log.error("call to %s failed: %s", self._model, error)
-                    result.detail = "the local model is unavailable: is Ollama running?"
+                    result.detail = (
+                        "the local model is unavailable: is Ollama running, and the model pulled?"
+                    )
             result.latency_s = time.perf_counter() - started
             span.update(output={"status": result.status, "claims": [c.text for c in result.claims]})
             if result.first_claims:
@@ -106,7 +115,10 @@ class LocalAgent:
         messages.append({"role": "user", "content": ANSWER.format(question=question)})
         schema = CitedAnswer.model_json_schema()
         while result.model_calls < self._max_model_calls:
-            message = await self._call_model(messages, result, format=schema)
+            message, cut = await self._call_model(messages, result, format=schema)
+            if cut:  # leave the runaway text out of the conversation
+                messages.append({"role": "user", "content": TOO_LONG})
+                continue
             messages.append({"role": "assistant", "content": message.content})
             feedback = self._submit(message.content or "", gate, citations)
             if feedback is None:
@@ -133,11 +145,11 @@ class LocalAgent:
             }
             for t in (await mcp.list_tools()).tools
         ]
-        seen: dict[str, str] = {}
+        seen: set[str] = set()
         reminded = False
         # Keep a few calls for the answer and its corrections.
         while result.model_calls < self._max_model_calls - 4:
-            message = await self._call_model(messages, result, tools=tools)
+            message, _ = await self._call_model(messages, result, tools=tools)
             messages.append(message.model_dump(exclude_none=True))
             if not message.tool_calls:
                 if result.tool_calls or reminded:
@@ -149,23 +161,30 @@ class LocalAgent:
             for call in message.tool_calls:
                 name, arguments = call.function.name, dict(call.function.arguments)
                 signature = json.dumps([name, arguments], sort_keys=True)
-                if signature not in seen:
+                # Small models can repeat the same query many times: do not fill the context.
+                content = "Already returned above."
+                if signature not in seen and len(result.tool_calls) < MAX_QUERIES:
                     repeated = False
-                    seen[signature] = await self._query(
-                        name, arguments, mcp, gate, citations, result
-                    )
-                messages.append({"role": "tool", "tool_name": name, "content": seen[signature]})
-            if repeated:  # small models can loop on the same query
+                    seen.add(signature)
+                    content = await self._query(name, arguments, mcp, gate, citations, result)
+                messages.append({"role": "tool", "tool_name": name, "content": content})
+            if repeated:
                 return
 
     async def _call_model(
         self, messages: list[dict[str, Any]], result: RunResult, **options: Any
-    ) -> Any:
+    ) -> tuple[Any, bool]:
+        """Return the reply, and whether it was cut for being too long."""
         with self._tracer.span("model", "generation", model=self._model) as span:
             response = await self._client.chat(
                 model=self._model,
                 messages=messages,
-                options={"temperature": 0, "seed": 0, "num_ctx": self._context_tokens},
+                options={
+                    "temperature": 0,
+                    "seed": 0,
+                    "num_ctx": self._context_tokens,
+                    "num_predict": MAX_REPLY_TOKENS,
+                },
                 **options,
             )
             tokens = {"input": response.prompt_eval_count or 0, "output": response.eval_count or 0}
@@ -174,7 +193,7 @@ class LocalAgent:
         result.usage.add(tokens["input"], tokens["output"])
         if tokens["input"] + tokens["output"] >= self._context_tokens:
             log.warning("the context is full: raise SILLAGE_CONTEXT_TOKENS")
-        return response.message
+        return response.message, response.done_reason == "length"
 
     async def _query(
         self,

@@ -95,4 +95,12 @@ def create_server(store: GraphStore) -> MCPServer:
         """
         return answer(lambda: toolbox.trace_back(key))
 
+    @server.tool(annotations=READ_ONLY)
+    def batches_without_recall(lot: Key) -> dict[str, Any]:
+        """Return the batches made with a raw lot that no recall covers.
+
+        An empty result means that a recall covers every batch made with the lot.
+        """
+        return answer(lambda: toolbox.batches_without_recall(lot))
+
     return server
