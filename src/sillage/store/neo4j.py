@@ -144,13 +144,15 @@ class Neo4jStore:
         return sorted(paths, key=lambda p: [e.id for e in p])
 
     def search(self, text: str, kind: str | None, limit: int) -> list[tuple[Node, float]]:
-        # The index ranks all classes together, so fetch extra rows before filtering on the class.
+        # The index is approximate and ranks all classes together: fetch many more candidates than
+        # needed, then filter on the class and recompute exact scores.
         records = self._run(
-            "CALL db.index.vector.queryNodes($index, $fetch, $vector) YIELD node, score "
+            "CALL db.index.vector.queryNodes($index, $fetch, $vector) YIELD node "
             "WHERE $kind IS NULL OR $kind IN labels(node) "
+            "WITH node, vector.similarity.cosine(node.embedding, $vector) AS score "
             "RETURN node, score ORDER BY score DESC, node.key LIMIT $limit",
             index=INDEX,
-            fetch=limit if kind is None else 1000,
+            fetch=200 if kind is None else 1000,
             vector=self._embedder.embed(text),
             kind=kind,
             limit=limit,
