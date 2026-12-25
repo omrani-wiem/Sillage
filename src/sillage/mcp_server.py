@@ -76,7 +76,10 @@ def create_server(store: GraphStore) -> MCPServer:
     def lab_tests(
         lot: str | None = None, analyte: str | None = None, verdict: str | None = None
     ) -> dict[str, Any]:
-        """Return all lab tests with the raw lot tested, filtered on any combination of fields."""
+        """Return all lab tests with the raw lot tested, filtered on any combination of fields.
+
+        For the lots that failed, pass verdict="non_compliant".
+        """
         return answer(lambda: toolbox.lab_tests(lot, analyte, verdict))
 
     @server.tool(annotations=READ_ONLY)

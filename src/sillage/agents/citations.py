@@ -79,6 +79,20 @@ class Citations:
                 totals[f"{name}:sum({column})"] = total("sum", column, sum(values.values()))
         return totals
 
+    def locate(self, claim: CitedClaim) -> list[str]:
+        """References whose rows name the entities of a claim, to help the model fix its sources."""
+        codes = set(re.findall(r"\b[A-Z]{1,4}-\d+\b", claim.text))
+        found = []
+        for name, payload in self._results.items():
+            rows = [
+                f"{name}.{i}"
+                for i, row in enumerate(payload["rows"], 1)
+                if codes & {v for k, v in row.items() if k != "facts" and isinstance(v, str)}
+            ]
+            if rows:
+                found.append(rows[0] if len(rows) == 1 else name)
+        return found
+
     def expand(self, answer: CitedAnswer) -> Answer:
         return Answer(status=answer.status, claims=[self._expand(c) for c in answer.claims])
 
@@ -101,9 +115,15 @@ class Citations:
             elif rows and match[2] and 1 <= int(match[2]) <= len(rows):
                 evidence += rows[int(match[2]) - 1]["facts"]
             elif rows and not match[2] and not match[3]:
-                # A whole result backs the names it lists, not its numbers: those need their row,
-                # otherwise a value could be attributed to the wrong entity.
-                evidence += [f for row in rows for f in row["facts"] if "#" not in f]
+                # A whole result backs the names it lists and the values shared by all its rows.
+                # Other values need their own row, or they could go to the wrong entity.
+                shared = {c for c in rows[0] if c != "facts" and len({r[c] for r in rows}) == 1}
+                evidence += [
+                    fact
+                    for row in rows
+                    for fact in row["facts"]
+                    if "#" not in fact or fact.rsplit("#", 1)[1] in shared
+                ]
             else:
                 evidence.append(reference)  # unknown: the verifier will reject it
         return Claim(

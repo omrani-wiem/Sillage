@@ -4,7 +4,8 @@ Everything recognisable in the sentence (codes, names, dates, numbers, negations
 the evidence attached to it. When in doubt, the claim is rejected.
 
 Known limits, measured in the mutation benchmark:
-  - the verb is not understood: "X supplied Y" and "X destroyed Y" look the same;
+  - verbs are not understood, except those about test results: "X supplied Y" and "X destroyed Y"
+    look the same;
   - an incomplete list is not noticed unless the claim also states a count.
 """
 
@@ -18,7 +19,7 @@ from typing import Any
 
 from .answer import Claim, Derivation
 from .model import Fact, Value
-from .store import GraphStore
+from .store import GraphStore, Hop
 from .store.base import get_fact
 from .tools import QueryError, QueryResult, Toolbox, query_id
 
@@ -33,6 +34,7 @@ class Reason(StrEnum):
     INVALID_DERIVATION = "invalid_derivation"
     WRONG_DERIVATION = "wrong_derivation"
     UNPROVEN_NEGATION = "unproven_negation"
+    WRONG_VERDICT = "wrong_verdict"
 
 
 @dataclass(frozen=True)
@@ -64,6 +66,11 @@ NEGATION = re.compile(
     r"\b(no|not|none|never|neither|nor|without|cannot|aucune?|pas|jamais|sans|ni|uncovered)\b|n't\b",
     re.I,
 )
+FAILED = re.compile(
+    r"\b(fail\w*|exceed\w*|contaminat\w*|unsafe|"
+    r"non compliant|non conformes?|echou\w*|contamine\w*)\b"
+)
+PASSED = re.compile(r"\b(pass|passes|passed|safe|(?<!non )compliant|(?<!non )conformes?)\b")
 CAPITALISED = re.compile(r"\b[A-Z][a-z]{2,}\b")
 NUMBER_WORDS = {
     word: value
@@ -115,7 +122,38 @@ class Verifier:
             problem = self._check_derivation(derivation, ledger, backing)
             if problem:
                 violations.append(problem)
+        violations += self._check_verdict(claim)
         return violations + self._check_text(claim.text, backing)
+
+    def _check_verdict(self, claim: Claim) -> list[Violation]:
+        """Saying that a lot failed or passed needs a test of that very lot with that verdict."""
+        text = plain_text(claim.text)
+        failed, passed = FAILED.search(text), PASSED.search(text)
+        if not failed and not passed:
+            return []
+        if failed and passed:
+            return [Violation(Reason.WRONG_VERDICT, "state one verdict per sentence")]
+        expected = "non_compliant" if failed else "compliant"
+        cited = {fact_id.removesuffix("#verdict") for fact_id in claim.evidence}
+        tests = [
+            test
+            for test in self._store.nodes(sorted(cited)).values()
+            if f"{test.key}#verdict" in claim.evidence
+        ]
+        named = [t for t in tests if plain_text(str(t.properties["analyte"])) in text]
+        proven = {
+            edge.target
+            for test in named or tests
+            if test.properties["verdict"] == expected
+            for (edge,) in self._store.paths(test.key, [Hop("TESTED_ON")])
+        }
+        lots = {
+            c for c in CODE.findall(claim.text) if self._toolbox.ontology.kind_of(c) == "RawLot"
+        }
+        if proven and lots <= proven:
+            return []
+        subject = ", ".join(sorted(lots - proven)) or "this sentence"
+        return [Violation(Reason.WRONG_VERDICT, f"no cited {expected} test for {subject}")]
 
     def _back_with_fact(self, backing: _Backing, fact: Fact) -> None:
         self._back_with_value(backing, fact.subject)

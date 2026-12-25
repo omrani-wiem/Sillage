@@ -186,3 +186,30 @@ def test_an_absence_result_proves_the_negation_it_lists(store):
     book.register(result.payload())
     claim = expand(book, "Q1.1", "Q1:count(batch)")
     assert claim.evidence == result.rows[0].facts and len(claim.derivations) == 1
+
+
+def test_a_whole_result_also_backs_the_values_shared_by_all_rows(store):
+    book = Citations()
+    failed = Toolbox(store).lab_tests(verdict="non_compliant")
+    book.register(failed.payload())
+    evidence = expand(book, "Q1").evidence
+    assert sum(f.endswith("#verdict") for f in evidence) == len(failed.rows) > 1
+    assert not any(f.endswith("#value") for f in evidence)
+
+
+def test_feedback_says_where_the_proof_is(ask):
+    _, model = ask(
+        LOOKUP, DONE, final("Lot L-0007 was tested.", ["Q1.9"]), final("Lot L-0007 was tested.")
+    )
+    assert "Look at: Q1.1" in last(model.requests[3])
+
+
+def test_proven_claims_survive_when_the_model_gives_up(ask):
+    claims = [
+        {"text": "Lot L-0007 was tested.", "sources": ["Q1.1"]},
+        {"text": "Lot L-0008 was tested.", "sources": ["Q1.1"]},
+    ]
+    mixed = {"content": json.dumps({"status": "answered", "claims": claims})}
+    result, _ = ask(LOOKUP, DONE, mixed, final(status="insufficient_data"))
+    assert result.status == "answered" and len(result.withheld) == 1
+    assert [c.text for c in result.claims] == ["Lot L-0007 was tested."]

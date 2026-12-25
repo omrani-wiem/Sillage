@@ -47,6 +47,8 @@ class Gate:
         self._verifier = verifier
         self._result = result
         self._max_repairs = max_repairs
+        self._proven: list[Claim] = []
+        self._rejected: list[Rejection] = []
 
     def submit(self, answer: Answer) -> list[Rejection]:
         """Return the claims to correct. An empty list means the answer is final."""
@@ -57,9 +59,15 @@ class Gate:
         if result.submissions == 1:
             result.first_claims = len(checked)
             result.first_rejections = rejected
+        proven = [r.claim for r in checked if not r.violations]
+        if not answer.claims and self._proven:
+            # The model gave up after a rejection: keep what it had already proven.
+            result.claims, result.withheld, result.status = self._proven, self._rejected, "answered"
+            return []
+        self._proven, self._rejected = proven, rejected
         if rejected and result.submissions <= self._max_repairs:
             return rejected
-        result.claims = [r.claim for r in checked if not r.violations]
+        result.claims = proven
         result.withheld = rejected
         # An answer left with no proven claim is not an answer.
         result.status = answer.status if result.claims else "insufficient_data"

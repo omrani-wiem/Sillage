@@ -22,6 +22,8 @@ def questions():
 
 def test_question_file_is_up_to_date(graph, questions):
     assert questions == build_questions(graph)
+    held_out = read_questions(QUESTIONS.with_name("held_out.jsonl"))
+    assert len(held_out) > 20 and not {q.text for q in held_out} & {q.text for q in questions}
 
 
 def test_reference_agent_passes_end_to_end(store, questions):

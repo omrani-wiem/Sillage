@@ -37,7 +37,7 @@ only the tools, never your own knowledge. Which tool to use:
 batches a lot went into, which shipments carried a batch): list_relations
 - everything downstream, up to the stores: trace_forward
 - everything upstream, down to the suppliers: trace_back
-- laboratory results: lab_tests
+- laboratory results: lab_tests. For failed tests, always pass verdict="non_compliant"
 - which batches made with a lot no recall covers: batches_without_recall
 
 When you have the data, reply DONE.\
@@ -52,7 +52,9 @@ Rules:
 of a result, "Q1:count(store)" for a total. Each claim needs at least one.
 - Name entities by their key, such as L-0007. Copy keys, names, dates and numbers exactly.
 - Never count or add yourself. Use a number from `totals`, and cite it.
-- For a list, name every item in one claim.
+- When the question asks which ones, name every item by its key in one claim, and cite the whole \
+result, such as "Q1". A count alone is not an answer.
+- When the question asks how many, also state the total as a number, in its own claim.
 - To say that something does not exist, cite a total equal to 0.
 - If the tools did not return the answer, or returned an error for the entity in the question, set \
 status to insufficient_data and leave claims empty.\
@@ -229,12 +231,20 @@ class LocalAgent:
         with self._tracer.span("grounding", "guardrail", input=cited.model_dump()) as span:
             rejected = gate.submit(citations.expand(cited))
             span.update(output={"rejected": [r.claim.text for r in rejected]})
-        return _feedback(rejected) if rejected else None
+        if not rejected:
+            return None
+        sources = {c.text: citations.locate(c) for c in cited.claims}
+        return _feedback(rejected, sources)
 
 
-def _feedback(rejected: list[Rejection]) -> str:
-    lines = ["Some claims are not proven. Correct or drop them, then write the whole answer again."]
+def _feedback(rejected: list[Rejection], sources: dict[str, list[str]]) -> str:
+    lines = [
+        "Some claims are not proven. Often only `sources` is wrong. Correct them, then write the "
+        "whole answer again, including the claims that were right."
+    ]
     for rejection in rejected:
         lines.append(f"- {rejection.claim.text}")
         lines += [f"    {v.reason}: {v.detail}" for v in rejection.violations]
+        if sources.get(rejection.claim.text):
+            lines.append(f"    Look at: {', '.join(sources[rejection.claim.text])}")
     return "\n".join(lines)

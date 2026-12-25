@@ -16,6 +16,7 @@ from ..answer import Claim
 from ..grounding import CODE, DATE, Ledger, Verifier
 from ..mcp_server import create_server
 from ..store import GraphStore
+from ..tools import Toolbox
 from .questions import Question
 
 
@@ -96,6 +97,17 @@ def reversed_negation(claim: Claim, _: Context) -> Claim | None:
     return _edit(claim, text=text) if text != claim.text else None
 
 
+def false_failure(claim: Claim, context: Context) -> Claim | None:
+    """A lot that passed is said to have failed, citing its real, compliant test."""
+    if "non-compliant" not in claim.text:
+        return None
+    passed = Toolbox(context.store).lab_tests(verdict="compliant")
+    context.ledger.record(passed.payload())
+    row = context.rng.choice(passed.rows)
+    text = f"Raw lot {row.cells['lot']} failed a lab test for {row.cells['analyte']}."
+    return _edit(claim, text=text, evidence=row.facts)
+
+
 def borrowed_absence(claim: Claim, context: Context) -> Claim | None:
     """The proof is about one batch, the sentence about another one, which does have a recall."""
     if not claim.text.startswith("No recall"):
@@ -154,6 +166,7 @@ DETECTABLE: list[Mutation] = [
     consistent_wrong_total,
     changed_date,
     reversed_verdict,
+    false_failure,
     reversed_negation,
     borrowed_absence,
     invented_evidence,

@@ -26,6 +26,10 @@
       "tried": 3,
       "caught": 3
     },
+    "false_failure": {
+      "tried": 3,
+      "caught": 3
+    },
     "reversed_negation": {
       "tried": 23,
       "caught": 23

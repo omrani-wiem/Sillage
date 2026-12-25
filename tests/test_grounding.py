@@ -129,3 +129,28 @@ def test_an_absence_proves_nothing_about_another_entity(verifier, store):
         assert reasons(verifier, book, f"{text} not covered by a recall.", evidence, proof) == set()
         for false in ("Batch B-0001 is not covered by a recall.", f"{text} covered by a recall."):
             assert Reason.UNPROVEN_NEGATION in reasons(verifier, book, false, evidence, proof)
+
+
+def test_a_failed_test_must_be_a_test_of_that_lot(verifier, store):
+    """The model once said that L-0043 failed for Salmonella, citing its compliant test."""
+    box, book = Toolbox(store), Ledger()
+    tests = box.lab_tests()
+    book.record(tests.payload())
+
+    def facts(lot, analyte):
+        return next(
+            r.facts for r in tests.rows if (r.cells["lot"], r.cells["analyte"]) == (lot, analyte)
+        )
+
+    good, bad = facts("L-0043", "Salmonella"), facts("L-0041", "Salmonella")
+    for false in ("L-0043 failed a lab test for Salmonella.", "L-0043 exceeded the limit."):
+        assert Reason.WRONG_VERDICT in reasons(verifier, book, false, good)
+        assert Reason.WRONG_VERDICT in reasons(verifier, book, false, [*good, *bad])
+    both = "L-0041 and L-0043 failed a lab test for Salmonella."
+    assert Reason.WRONG_VERDICT in reasons(verifier, book, both, [*good, *bad])
+    assert reasons(verifier, book, "L-0041 failed a lab test for Salmonella.", bad) == set()
+    assert reasons(verifier, book, "L-0043 passed a lab test for Salmonella.", good) == set()
+    # Failing one test does not mean failing another.
+    other = [*facts("L-0007", "Listeria monocytogenes"), *facts("L-0007", "Salmonella")]
+    text = "L-0007 failed a lab test for Salmonella."
+    assert Reason.WRONG_VERDICT in reasons(verifier, book, text, other)

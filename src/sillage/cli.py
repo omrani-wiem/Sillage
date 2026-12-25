@@ -14,7 +14,9 @@ from .evals.questions import build_questions, read_questions, write_questions
 from .ontology import load_ontology
 from .telemetry import Tracer
 
-QUESTIONS = Path("evals/questions.jsonl")
+QUESTIONS = Path("evals/questions.jsonl")  # used to improve the agent
+HELD_OUT = Path("evals/held_out.jsonl")  # same templates, other entities: only for final scores
+HELD_OUT_SEED = 2027
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -30,6 +32,7 @@ def main(argv: list[str] | None = None) -> int:
     ask.add_argument("question")
     evaluate = with_agent("eval", "run the evaluation questions")
     evaluate.add_argument("--limit", type=int, help="only the first N questions of each category")
+    evaluate.add_argument("--held-out", action="store_true", help="use the held-out questions")
     evaluate.add_argument("--output", type=Path, help="write the report to this file")
     bench = commands.add_parser("benchmark", help="measure the verifier on corrupted claims")
     bench.add_argument("--output", type=Path)
@@ -76,7 +79,7 @@ def _eval(options: argparse.Namespace, settings: Settings) -> int:
     from .evals.runner import run, summarise
     from .service import create_agent
 
-    questions = read_questions(QUESTIONS)
+    questions = read_questions(HELD_OUT if options.held_out else QUESTIONS)
     if options.limit:
         questions = [q for q in questions if int(q.id.rsplit("-", 1)[1]) <= options.limit]
     store, tracer = open_store(settings), Tracer()
@@ -105,10 +108,14 @@ def _report(report: dict, output: Path | None) -> None:
 
 
 def _questions(options: argparse.Namespace, settings: Settings) -> int:
-    questions = build_questions(build_graph())
+    graph = build_graph()
     QUESTIONS.parent.mkdir(exist_ok=True)
+    questions = build_questions(graph)
     write_questions(questions, QUESTIONS)
-    print(f"{len(questions)} questions written to {QUESTIONS}")
+    known = {q.text for q in questions}
+    held_out = [q for q in build_questions(graph, HELD_OUT_SEED) if q.text not in known]
+    write_questions(held_out, HELD_OUT)
+    print(f"{len(questions)} questions in {QUESTIONS}, {len(held_out)} in {HELD_OUT}")
     return 0
 
 
