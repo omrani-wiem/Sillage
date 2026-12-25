@@ -85,7 +85,9 @@ class Verifier:
         phrases: set[str] = set()
         for node in store.all_nodes():
             types = ontology.classes[node.kind].properties
-            phrases |= {_plain(str(v)) for k, v in node.properties.items() if types[k] == "string"}
+            phrases |= {
+                plain_text(str(v)) for k, v in node.properties.items() if types[k] == "string"
+            }
         phrases -= {"none"}  # an allergen value, but also an everyday word
         longest_first = sorted(phrases, key=lambda p: (-len(p), p))
         self._phrases = re.compile(
@@ -180,7 +182,7 @@ class Verifier:
 
         rest = DATE.sub(check_dates, CODE.sub(check_codes, _strip_accents(text)))
 
-        plain = _plain(rest)
+        plain = plain_text(rest)
         for phrase in sorted(backing.phrases, key=len, reverse=True):
             found = re.compile(rf"(?<!\w){re.escape(phrase)}(?!\w)")
             rest, plain = _blank(found, rest, plain)
@@ -201,7 +203,7 @@ class Verifier:
             violations.append(
                 Violation(Reason.UNPROVEN_NEGATION, "a negative statement needs a count equal to 0")
             )
-        if backing.proves_absence and not negated and 0 not in _numbers_in(rest):
+        if backing.proves_absence and not negated and 0 not in numbers_in(rest):
             violations.append(
                 Violation(
                     Reason.UNPROVEN_NEGATION, "the count is 0 but the sentence is affirmative"
@@ -235,7 +237,7 @@ class _Backing:
         elif DATE.fullmatch(value):
             self.dates.add(value)
         else:
-            self.phrases.add(_plain(value))
+            self.phrases.add(plain_text(value))
 
     def mentions(self, phrase: str) -> bool:
         """True if the phrase is, or is part of, something in the evidence.
@@ -286,7 +288,7 @@ def _strip_accents(text: str) -> str:
     return "".join(c for c in decomposed if not unicodedata.combining(c))
 
 
-def _plain(text: str) -> str:
+def plain_text(text: str) -> str:
     """Lower case, no accents, hyphens and underscores as spaces. Keeps the length of `rest`."""
     return re.sub(r"[-_]", " ", _strip_accents(text)).lower()
 
@@ -306,7 +308,7 @@ def _to_number(text: str) -> float:
     return float(text.replace(",", "."))
 
 
-def _numbers_in(text: str) -> set[float]:
+def numbers_in(text: str) -> set[float]:
     words = {
         float(NUMBER_WORDS[w]) for w in re.findall(r"[a-z]+", text.lower()) if w in NUMBER_WORDS
     }
