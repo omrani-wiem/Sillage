@@ -1,7 +1,7 @@
 """Rule-based agent, with no language model. It answers only the evaluation question templates.
 
 It exists to run the whole pipeline (MCP, ledger, gate, metrics) offline and in CI, and to supply
-the correct claims that the mutation benchmark corrupts. Its scores say nothing about Claude.
+the correct claims that the mutation benchmark corrupts. Its scores say nothing about a real model.
 """
 
 from __future__ import annotations

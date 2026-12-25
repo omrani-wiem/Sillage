@@ -7,12 +7,14 @@ requires-python = ">=3.11"
 dependencies = [
     "mcp",
     "neo4j",
+    "ollama",
     "pydantic>=2",
     "pyyaml",
+    "starlette",
+    "uvicorn",
 ]
 
 [project.optional-dependencies]
-aws = ["anthropic[bedrock]>=1.0", "bedrock-agentcore"]
 observability = ["langfuse"]
 
 [project.scripts]

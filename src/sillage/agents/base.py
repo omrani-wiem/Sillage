@@ -9,7 +9,7 @@ from ..answer import Answer, Claim
 from ..grounding import Ledger, Verifier, Violation
 from ..telemetry import Usage
 
-Status = Literal["answered", "insufficient_data", "refused", "failed"]
+Status = Literal["answered", "insufficient_data", "failed"]
 
 
 @dataclass

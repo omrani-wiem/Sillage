@@ -1,4 +1,4 @@
-"""Wires the pieces together from the settings. Used by the CLI and by AgentCore."""
+"""Wires the pieces together from the settings. Used by the CLI and the API."""
 
 from __future__ import annotations
 
@@ -19,11 +19,12 @@ def create_agent(name: str, settings: Settings, store: GraphStore, tracer: Trace
         from .agents.reference import ReferenceAgent
 
         return ReferenceAgent(target, verifier)
-    from .agents.claude import ClaudeAgent, create_client
+    from ollama import AsyncClient
 
-    return ClaudeAgent(
-        create_client(settings), target, verifier, settings.model, settings.effort, tracer
-    )
+    from .agents.local import LocalAgent
+
+    client = AsyncClient(host=settings.ollama_url)
+    return LocalAgent(client, target, verifier, settings.model, settings.context_tokens, tracer)
 
 
 def to_response(result: RunResult) -> dict[str, Any]:
@@ -35,10 +36,8 @@ def to_response(result: RunResult) -> dict[str, Any]:
         "detail": result.detail,
         "metrics": {
             "latency_s": round(result.latency_s, 3),
-            "cost_usd": result.usage.cost_usd,
             "input_tokens": result.usage.input_tokens,
             "output_tokens": result.usage.output_tokens,
-            "cache_read_tokens": result.usage.cache_read_tokens,
             "model_calls": result.model_calls,
             "tool_calls": len(result.tool_calls),
             "submissions": result.submissions,

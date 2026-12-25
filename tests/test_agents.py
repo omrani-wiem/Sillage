@@ -1,144 +1,168 @@
 import asyncio
-from types import SimpleNamespace
+import json
 
 import pytest
-from anthropic.types.beta import BetaMessage
+from ollama import ChatResponse
 
-from sillage.agents.claude import ClaudeAgent
+from sillage.agents.citations import Citations, CitedAnswer
+from sillage.agents.local import LocalAgent
 from sillage.grounding import Reason, Verifier
 from sillage.mcp_server import create_server
-from sillage.telemetry import Usage
+from sillage.telemetry import Tracer
+from sillage.tools import Toolbox
 
-EVIDENCE = "T-0009>TESTED_ON>L-0007"
 
-
-class ScriptedClient:
-    """Stands in for Bedrock: replays prepared turns and keeps the requests it received."""
+class ScriptedModel:
+    """Stands in for Ollama: replays prepared messages and keeps the requests it received."""
 
     def __init__(self, *turns):
         self.turns = list(turns)
         self.requests = []
-        self.beta = SimpleNamespace(messages=SimpleNamespace(create=self.create))
 
-    async def create(self, **request):
+    async def chat(self, **request):
         self.requests.append({**request, "messages": list(request["messages"])})
         turn = self.turns.pop(0)
         if isinstance(turn, Exception):
             raise turn
-        stop_reason, content = turn
-        return BetaMessage.model_validate(
-            {
-                "id": "msg",
-                "type": "message",
-                "role": "assistant",
-                "model": "claude-opus-5-6",
-                "stop_reason": stop_reason,
-                "stop_sequence": None,
-                "content": content,
-                "usage": {"input_tokens": 1000, "output_tokens": 100},
-            }
+        return ChatResponse(
+            model="m",
+            message={"role": "assistant", **turn},
+            prompt_eval_count=1000,
+            eval_count=100,
         )
 
 
 def call(name, **arguments):
-    return {"type": "tool_use", "id": f"call-{name}", "name": name, "input": arguments}
+    return {"content": "", "tool_calls": [{"function": {"name": name, "arguments": arguments}}]}
 
 
-def submit(text, evidence=(EVIDENCE,), status="answered"):
-    claims = [{"text": text, "evidence": list(evidence)}] if text else []
-    return "tool_use", [call("submit_answer", status=status, claims=claims)]
+def final(text=None, sources=("Q1.1",), status="answered"):
+    claims = [{"text": text, "sources": list(sources)}] if text else []
+    return {"content": json.dumps({"status": status, "claims": claims})}
 
 
-LOOKUP = ("tool_use", [call("lab_tests", lot="L-0007", verdict="non_compliant")])
+LOOKUP = call("lab_tests", lot="L-0007", verdict="non_compliant")
+DONE = {"content": "DONE"}
 
 
 @pytest.fixture
 def ask(store):
     def run(*turns, **options):
-        client = ScriptedClient(*turns)
-        agent = ClaudeAgent(
-            client, create_server(store), Verifier(store), "claude-opus-5-6", **options
-        )
-        return asyncio.run(agent.ask("Was lot L-0007 tested?")), client
+        model = ScriptedModel(*turns)
+        agent = LocalAgent(model, create_server(store), Verifier(store), "m", **options)
+        return asyncio.run(agent.ask("Was lot L-0007 tested?")), model
 
     return run
 
 
+def last(request):
+    return request["messages"][-1]["content"]
+
+
 def test_proven_answer_goes_through(ask):
-    result, client = ask(LOOKUP, submit("Lot L-0007 was tested."))
+    result, model = ask(LOOKUP, DONE, final("Lot L-0007 was tested."))
     assert result.status == "answered" and len(result.claims) == 1
-    assert result.model_calls == 2 and result.submissions == 1
-    assert result.usage.cost_usd == pytest.approx(2 * (1000 * 4 + 100 * 20) / 1e6)
-    assert client.requests[1]["messages"][-1]["content"][0]["is_error"] is False
+    assert "T-0009>TESTED_ON>L-0007" in result.claims[0].evidence
+    assert (result.model_calls, result.submissions) == (3, 1)
+    assert (result.usage.input_tokens, result.usage.output_tokens) == (3000, 300)
+    assert "format" in model.requests[-1] and "tools" not in model.requests[-1]
 
 
 def test_rejected_claim_returns_to_the_model_and_can_be_repaired(ask):
-    result, client = ask(LOOKUP, submit("Lot L-0008 was tested."), submit("Lot L-0007 was tested."))
-    feedback = client.requests[2]["messages"][-1]["content"][0]
-    assert feedback["is_error"] and "L-0008" in feedback["content"]
+    result, model = ask(
+        LOOKUP, DONE, final("Lot L-0008 was tested."), final("Lot L-0007 was tested.")
+    )
+    assert "L-0008" in last(model.requests[3])
     assert [c.text for c in result.claims] == ["Lot L-0007 was tested."]
     assert result.first_rejections[0].violations[0].reason == Reason.UNSUPPORTED_ENTITY
-    # The history only ever grows.
-    before, after = client.requests[1]["messages"], client.requests[2]["messages"]
-    assert after[: len(before)] == before
 
 
 def test_claims_that_stay_unproven_are_withheld(ask):
-    result, _ = ask(LOOKUP, *[submit("Lot L-0008 was tested.")] * 3)
+    result, _ = ask(LOOKUP, DONE, *[final("Lot L-0008 was tested.")] * 3)
     assert result.claims == [] and len(result.withheld) == 1
     assert result.status == "insufficient_data"
 
 
-def test_evidence_the_model_never_read_is_rejected(ask):
-    result, _ = ask(submit("Lot L-0007 was tested."), LOOKUP, submit("Lot L-0007 was tested."))
-    assert result.first_rejections[0].violations[0].reason == Reason.NOT_RETRIEVED
-    assert result.status == "answered"
-
-
-def test_tool_errors_and_invalid_answers_are_reported_to_the_model(ask):
-    result, client = ask(
-        ("tool_use", [call("get_entity", key="L-9999")]),
-        ("tool_use", [call("submit_answer", status="maybe")]),
-        submit("", status="answered"),
-        submit("", status="insufficient_data"),
+def test_invalid_answers_are_reported_to_the_model(ask):
+    result, model = ask(
+        call("get_entity", key="L-9999"),
+        DONE,
+        {"content": '{"status": "maybe"}'},
+        final(),
+        final(status="insufficient_data"),
     )
-    contents = [r["messages"][-1]["content"][0] for r in client.requests[1:]]
-    assert all(c["is_error"] for c in contents)
-    assert "no entity has the key" in contents[0]["content"]
+    assert "no entity has the key" in last(model.requests[1])
+    assert "Invalid answer" in last(model.requests[3])
+    assert "at least one claim" in last(model.requests[4])
     assert result.status == "insufficient_data"
 
 
-def test_text_without_submission_is_never_shown(ask):
-    prose = ("end_turn", [{"type": "text", "text": "Everything is fine."}])
-    result, client = ask(prose, prose)
-    assert result.status == "failed" and result.claims == []
-    assert "submit_answer" in client.requests[1]["messages"][-1]["content"]
+def test_a_model_that_skips_the_graph_is_reminded_and_proves_nothing(ask):
+    result, model = ask(DONE, DONE, *[final("Lot L-0007 was tested.")] * 3)
+    assert "Call a tool" in last(model.requests[1])
+    assert result.first_rejections and result.claims == []
 
 
-@pytest.mark.parametrize(("stop", "status"), [("refusal", "refused"), ("max_tokens", "failed")])
-def test_interrupted_turns_run_no_tool(ask, stop, status):
-    result, _ = ask((stop, LOOKUP[1]))
-    assert result.status == status and result.tool_calls == []
-
-
-def test_a_failed_model_call_is_reported_without_leaking_details(ask):
-    result, _ = ask(RuntimeError("account 123456789012"))
-    assert result.status == "failed"
-    assert "RuntimeError" in result.detail and "1234" not in result.detail
+def test_a_repeated_query_ends_the_exploration(ask):
+    result, _ = ask(LOOKUP, LOOKUP, final("Lot L-0007 was tested."))
+    assert len(result.tool_calls) == 1 and result.status == "answered"
 
 
 def test_the_number_of_model_calls_is_bounded(ask):
-    result, client = ask(*[LOOKUP] * 5, max_model_calls=3)
-    assert result.status == "failed" and len(client.requests) == 3
+    queries = [call("get_entity", key=f"L-000{i}") for i in range(1, 9)]
+    result, model = ask(*queries[:2], *[{"content": "nonsense"}] * 9, max_model_calls=6)
+    assert result.status == "failed" and len(model.requests) == 6
 
 
-def test_unknown_model_has_an_unknown_cost():
-    usage = Usage()
-    tokens = SimpleNamespace(
-        input_tokens=1,
-        output_tokens=1,
-        cache_read_input_tokens=None,
-        cache_creation_input_tokens=None,
+def test_a_missing_ollama_is_explained(ask):
+    result, _ = ask(ConnectionError("refused"))
+    assert result.status == "failed" and "Ollama" in result.detail
+
+
+@pytest.fixture
+def citations(store):
+    box = Toolbox(store)
+    book = Citations()
+    trace, empty = box.trace_forward("L-0007"), box.list_relations("B-0009", "TARGETS")
+    views = [book.register(r.payload()) for r in (trace, empty, box.search_entities("salmon"))]
+    return book, trace, views
+
+
+def expand(book, *sources):
+    cited = CitedAnswer.model_validate(
+        {"status": "answered", "claims": [{"text": "x", "sources": sources}]}
     )
-    usage.add("some-other-model", tokens)
-    assert usage.cost_usd is None and usage.input_tokens == 1
+    return book.expand(cited).claims[0]
+
+
+def test_totals_are_computed_for_the_model(citations):
+    book, trace, (view, empty, search) = citations
+    stores = {row.cells["store"] for row in trace.rows}
+    assert view["totals"]["Q1:count(store)"] == len(stores)
+    assert empty["totals"] == {"Q2:count(rows)": 0}
+    assert "totals" not in search  # approximate results prove no total
+    assert expand(book, "Q1:count(store)").derivations[0].result_id == trace.id
+
+
+def test_references_expand_to_facts(citations):
+    book, trace, _ = citations
+    assert expand(book, "Q1.2").evidence == trace.rows[1].facts
+    # A whole result backs names, not quantities, which could be attributed to the wrong entity.
+    whole = expand(book, "Q1").evidence
+    assert whole and not any("#" in fact for fact in whole)
+
+
+@pytest.mark.parametrize("source", ["Q1.99", "Q1.0", "Q9", "Q1:count(nope)", "L-0007", ""])
+def test_unknown_references_are_kept_so_that_the_verifier_rejects_them(citations, source):
+    assert expand(citations[0], source).evidence == [source]
+
+
+def test_langfuse_must_be_self_hosted(monkeypatch):
+    monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "x")
+    monkeypatch.delenv("LANGFUSE_BASE_URL", raising=False)
+    with pytest.raises(ValueError, match="your own Langfuse server"):
+        Tracer()
+
+
+def test_tool_results_shown_to_the_model_have_no_fact_ids(citations):
+    assert all("facts" not in row for view in citations[2] for row in view["rows"])

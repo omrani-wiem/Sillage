@@ -1,4 +1,4 @@
-"""Command line: sillage ask | eval | benchmark | questions | load | serve."""
+"""Command line: sillage ask | eval | benchmark | questions | load | serve | api."""
 
 from __future__ import annotations
 
@@ -23,14 +23,13 @@ def main(argv: list[str] | None = None) -> int:
 
     def with_agent(name: str, help_text: str) -> argparse.ArgumentParser:
         command = commands.add_parser(name, help=help_text)
-        command.add_argument("--agent", choices=["claude", "reference"], default="claude")
+        command.add_argument("--agent", choices=["local", "reference"], default="local")
         return command
 
     ask = with_agent("ask", "answer one question")
     ask.add_argument("question")
     evaluate = with_agent("eval", "run the evaluation questions")
     evaluate.add_argument("--limit", type=int, help="only the first N questions of each category")
-    evaluate.add_argument("--concurrency", type=int, default=1)
     evaluate.add_argument("--output", type=Path, help="write the report to this file")
     bench = commands.add_parser("benchmark", help="measure the verifier on corrupted claims")
     bench.add_argument("--output", type=Path)
@@ -39,6 +38,9 @@ def main(argv: list[str] | None = None) -> int:
     serve = commands.add_parser("serve", help="run the MCP server")
     serve.add_argument("--http", action="store_true", help="streamable HTTP instead of stdio")
     serve.add_argument("--port", type=int, default=8000)
+    api = with_agent("api", "run the HTTP API")
+    api.add_argument("--host", default="127.0.0.1")
+    api.add_argument("--port", type=int, default=8080)
 
     options = parser.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
@@ -65,8 +67,8 @@ def _ask(options: argparse.Namespace, settings: Settings) -> int:
             print(f"    check  {d.op}({d.column}) of {d.result_id} = {d.value:g}")
     if result.withheld:
         print(f"{len(result.withheld)} unproven claim(s) withheld.")
-    cost = "unknown" if result.usage.cost_usd is None else f"${result.usage.cost_usd:.4f}"
-    print(f"\n{result.latency_s:.2f} s, {cost}, {len(result.tool_calls)} graph queries")
+    tokens = result.usage.input_tokens + result.usage.output_tokens
+    print(f"\n{result.latency_s:.1f} s, {tokens} tokens, {len(result.tool_calls)} graph queries")
     return 0 if result.status in ("answered", "insufficient_data") else 1
 
 
@@ -79,9 +81,9 @@ def _eval(options: argparse.Namespace, settings: Settings) -> int:
         questions = [q for q in questions if int(q.id.rsplit("-", 1)[1]) <= options.limit]
     store, tracer = open_store(settings), Tracer()
     agent = create_agent(options.agent, settings, store, tracer)
-    scored = asyncio.run(run(agent, questions, store, options.concurrency))
+    scored = asyncio.run(run(agent, questions, store))
     tracer.flush()
-    model = settings.model if options.agent == "claude" else None
+    model = settings.model if options.agent == "local" else None
     _report({"agent": options.agent, "model": model, **summarise(scored)}, options.output)
     return 0
 
@@ -132,6 +134,18 @@ def _serve(options: argparse.Namespace, settings: Settings) -> int:
         server.run("streamable-http", port=options.port)
     else:
         server.run("stdio")
+    return 0
+
+
+def _api(options: argparse.Namespace, settings: Settings) -> int:
+    import uvicorn
+
+    from .api import create_api
+    from .service import create_agent
+
+    tracer = Tracer()
+    agent = create_agent(options.agent, settings, open_store(settings), tracer)
+    uvicorn.run(create_api(agent, tracer), host=options.host, port=options.port)
     return 0
 
 

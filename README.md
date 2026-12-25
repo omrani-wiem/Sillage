@@ -6,9 +6,20 @@ A contaminated lot of salmon enters a factory. Which batches used it? Which stor
 Is any of those batches missing from the official recall? One invented number here means unsafe food
 stays on the shelves, or safe food is destroyed.
 
-Sillage (French for *wake*, the trail a boat leaves) answers these questions with Claude and a
-knowledge graph. Claude never writes directly to the user. It submits separate **claims**, each with
-its evidence, and a program checks them against the graph. Claims that are not proven are not shown.
+Sillage (French for *wake*, the trail a boat leaves) answers these questions with a language model
+and a knowledge graph. The model never writes directly to the user. It submits separate **claims**,
+each with its evidence, and a program checks them against the graph. Claims that are not proven are
+not shown.
+
+**Everything is free and runs on your own machine.** No account, no API key, and no data leaves it.
+
+| Role | Tool | License |
+|---|---|---|
+| Language model | Qwen 2.5 7B, with Ollama | Apache 2.0, MIT |
+| Graph and vector search | Neo4j Community | GPLv3 |
+| Embeddings (optional) | nomic-embed-text, with Ollama | Apache 2.0 |
+| Tools for the agent | Model Context Protocol (MCP) | MIT |
+| Tracing (optional) | Langfuse, self-hosted | MIT |
 
 ```text
 $ sillage ask --agent reference "Which batches made with raw lot L-0007 are not covered by any recall?"
@@ -26,7 +37,7 @@ All data is synthetic: the companies, stores and incidents are invented.
 
 ```mermaid
 flowchart LR
-    Q[Question] --> A[Claude on Bedrock]
+    Q[Question] --> A[Local model with Ollama]
     A <-->|MCP| T[Read-only tools]
     T <--> G[(Neo4j)]
     A -->|claims + evidence| V{Verifier}
@@ -45,30 +56,29 @@ flowchart LR
 5. **The verifier is plain code** ([`grounding.py`](src/sillage/grounding.py)). It checks that each
    code, name, date, number and negation in a sentence is backed by its evidence, and that the agent
    really read that evidence. No model judges another model.
+6. **Made for small models.** They copy long ids badly and cannot count. So the model cites short
+   references (`Q1.2` for a row, `Q1:count(store)` for a total computed for it), which
+   [`citations.py`](src/sillage/agents/citations.py) expands into facts for the verifier.
 
 ## Try it
 
-You need Python 3.11+ and [uv](https://docs.astral.sh/uv/). This part needs neither AWS nor Docker:
+You need Python 3.11+, [uv](https://docs.astral.sh/uv/) and [Ollama](https://ollama.com):
 
 ```bash
 uv sync --all-extras
-uv run pytest
-uv run sillage ask --agent reference "Which supplier delivered raw lot L-0007?"
-uv run sillage benchmark
+ollama pull qwen2.5:7b          # 4.7 GB, once
+uv run sillage ask "Which stores received goods made with raw lot L-0007?"
 ```
 
-The `reference` agent is a set of rules, with no language model. It only understands the question
-templates of the evaluation set.
-
-**With Claude**, configure AWS credentials that can call Amazon Bedrock. This costs money:
+Without Ollama, `--agent reference` answers with fixed rules and no language model. It only
+understands the question templates of the evaluation set:
 
 ```bash
-uv run sillage ask "Lot L-0007 may be contaminated. What should we withdraw, and is the recall complete?"
+uv run pytest
+uv run sillage ask --agent reference "Which supplier delivered raw lot L-0007?"
 ```
 
-The default model is Claude Opus 5.6, which requires 30-day data retention. If it declines a
-question, the request is retried on Claude Opus 4.8. Both can be changed, see
-[`.env.example`](.env.example).
+Settings are listed in [`.env.example`](.env.example).
 
 **With Neo4j:**
 
@@ -78,15 +88,23 @@ export NEO4J_URI=bolt://localhost:7687      # PowerShell: $env:NEO4J_URI = "bolt
 uv run sillage load
 ```
 
-**From another MCP client**, run `uv run sillage serve` (stdio) or add `--http`. The HTTP server has
-no authentication, so keep it on your machine.
+**As an HTTP API**, with Neo4j, in Docker (Ollama stays on the host, to use the GPU):
+
+```bash
+docker compose --profile app up -d --build
+curl localhost:8080/ask -H "content-type: application/json" \
+  -d '{"question": "Which supplier delivered raw lot L-0007?"}'
+```
+
+**From another MCP client**, run `uv run sillage serve` (stdio) or add `--http`. Neither
+HTTP server has authentication, so keep them on your machine.
 
 ## Evaluation
 
 | Command | What it measures |
 |---|---|
 | `sillage benchmark` | The verifier: does it catch corrupted claims, and accept correct ones? |
-| `sillage eval` | Claude: accuracy, hallucination rate, cost and latency on 37 questions |
+| `sillage eval` | The model: accuracy, hallucination rate, tokens and latency on 37 questions |
 | `sillage eval --agent reference` | Only that the pipeline works. The rules score 100% by design |
 
 The *hallucination rate* is the share of claims rejected in the first submission, before any
@@ -114,46 +132,19 @@ From [`reports/verifier_benchmark.json`](reports/verifier_benchmark.json). Corre
 
 Read these numbers with care. The claims come from a few templates, and the corruptions were written
 together with the verifier. They show that it does what it was designed for, not how it copes with
-everything Claude may write.
+everything a model may write.
 
-### Claude results
+### Model results
 
-Not measured yet: this needs an AWS account. To produce them:
-
-```bash
-uv run sillage eval --limit 1 --output reports/claude_smoke.json   # 7 questions, to check the cost
-uv run sillage eval --output reports/claude.json
-```
+Being measured. To run it yourself: `uv run sillage eval --output reports/local_model.json`.
 
 ## Known limits
 
 - The verifier does not understand verbs, and does not notice an incomplete list without a count.
   These are the last two rows of the table.
-- It prefers rejecting a true claim to accepting a doubtful one. How often it wrongly rejects
-  Claude's own wording is unknown until the evaluation above is run.
-- Costs use Anthropic list prices. Bedrock sets its own: update `PRICES` in
-  [`telemetry.py`](src/sillage/telemetry.py) before quoting a figure.
-- The offline search matches spelling, not meaning. `SILLAGE_EMBEDDER=titan` uses Amazon Titan.
-
-## Deploy on Bedrock AgentCore
-
-[`main.py`](main.py) serves the AgentCore contract (`/invocations` and `/ping` on port 8080). It has
-been tested locally, **not yet deployed to AWS**. The steps below follow the
-[AgentCore CLI guide](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/agentcore-get-started-cli.html):
-
-1. `npm install -g @aws/agentcore`, then create a project with `agentcore create`.
-2. Copy `main.py`, `pyproject.toml`, `uv.lock`, `README.md`, `src/`, `Dockerfile` and
-   `.dockerignore` to `app/sillage/` in that project.
-3. Register the runtime, then deploy:
-
-   ```bash
-   agentcore add runtime --name sillage --language python \
-     --build-config '{"build":"ContainerLocal","dockerfile":"app/sillage/Dockerfile"}'
-   agentcore deploy
-   agentcore invoke --runtime sillage --payload '{"prompt":"Which supplier delivered raw lot L-0007?"}'
-   ```
-
-Without `NEO4J_URI`, the container serves the synthetic dataset from memory.
+- It prefers rejecting a true claim to accepting a doubtful one.
+- The default search matches spelling, not meaning. For meaning, run `ollama pull nomic-embed-text`
+  and set `SILLAGE_EMBEDDER=ollama`.
 
 ## Layout
 
@@ -163,7 +154,7 @@ src/sillage/dataset.py       synthetic data, with one planted incident
 src/sillage/store/           Neo4j, and an in-memory equivalent
 src/sillage/tools.py         replayable queries, exposed by mcp_server.py
 src/sillage/grounding.py     the verifier
-src/sillage/agents/          Claude, the rule-based reference, and the gate they share
+src/sillage/agents/          the local model, the rule-based reference, and the gate they share
 src/sillage/evals/           questions, scoring and corruption benchmark
-main.py                      AgentCore entrypoint
+src/sillage/api.py           HTTP API
 ```

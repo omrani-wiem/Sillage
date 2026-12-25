@@ -11,10 +11,9 @@ from .store import GraphStore, MemoryStore
 
 @dataclass(frozen=True)
 class Settings:
-    aws_region: str
+    ollama_url: str
     model: str
-    fallback_model: str
-    effort: str
+    context_tokens: int
     neo4j_uri: str | None
     neo4j_user: str
     neo4j_password: str
@@ -25,10 +24,9 @@ class Settings:
     def from_env(cls) -> Settings:
         env = os.environ.get
         return cls(
-            aws_region=env("AWS_REGION", "eu-west-1"),
-            model=env("SILLAGE_MODEL", "global.anthropic.claude-opus-5-6"),
-            fallback_model=env("SILLAGE_FALLBACK_MODEL", "global.anthropic.claude-opus-4-8"),
-            effort=env("SILLAGE_EFFORT", "medium"),
+            ollama_url=env("SILLAGE_OLLAMA_URL", "http://localhost:11434"),
+            model=env("SILLAGE_MODEL", "qwen2.5:7b"),
+            context_tokens=int(env("SILLAGE_CONTEXT_TOKENS", "8192")),
             neo4j_uri=env("NEO4J_URI") or None,
             neo4j_user=env("NEO4J_USER", "neo4j"),
             neo4j_password=env("NEO4J_PASSWORD", "sillage-local"),
@@ -39,14 +37,14 @@ class Settings:
 
 def open_store(settings: Settings) -> GraphStore:
     """Neo4j when NEO4J_URI is set, otherwise the synthetic dataset in memory."""
-    if settings.embedder == "titan":
-        from .embedding import TitanEmbedder
+    if settings.embedder == "ollama":
+        from .embedding import OllamaEmbedder
 
-        embedder = TitanEmbedder(settings.aws_region)
+        embedder = OllamaEmbedder(settings.ollama_url)
     elif settings.embedder == "hashing":
         embedder = None
     else:
-        raise ValueError(f"SILLAGE_EMBEDDER must be hashing or titan, not {settings.embedder}")
+        raise ValueError(f"SILLAGE_EMBEDDER must be hashing or ollama, not {settings.embedder}")
     if settings.neo4j_uri:
         from .store.neo4j import Neo4jStore
 

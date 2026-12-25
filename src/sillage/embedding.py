@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-import json
 import math
 import re
 import zlib
 from typing import Protocol
+
+from ollama import Client
 
 from .model import Node
 
@@ -21,7 +22,7 @@ class HashingEmbedder:
     """Offline embedder made of hashed character trigrams.
 
     It matches spelling, not meaning: 'salmn' finds 'salmon', but 'fish' does not find 'tuna'.
-    Use TitanEmbedder when semantic matches matter.
+    Use OllamaEmbedder when semantic matches matter.
     """
 
     dimensions = 512
@@ -38,21 +39,17 @@ class HashingEmbedder:
         return [x / norm for x in vector]
 
 
-class TitanEmbedder:
-    """Amazon Titan Text Embeddings V2 through Bedrock. Needs the `aws` extra."""
+class OllamaEmbedder:
+    """Open embedding model running locally: matches meaning as well as spelling."""
 
-    dimensions = 512
+    dimensions = 768
 
-    def __init__(self, region: str, model: str = "amazon.titan-embed-text-v2:0") -> None:
-        import boto3
-
-        self._client = boto3.client("bedrock-runtime", region_name=region)
+    def __init__(self, url: str, model: str = "nomic-embed-text") -> None:
+        self._client = Client(host=url)
         self._model = model
 
     def embed(self, text: str) -> list[float]:
-        body = {"inputText": text, "dimensions": self.dimensions, "normalize": True}
-        response = self._client.invoke_model(modelId=self._model, body=json.dumps(body))
-        return json.loads(response["body"].read())["embedding"]
+        return list(self._client.embed(self._model, text).embeddings[0])
 
 
 def node_text(node: Node) -> str:

@@ -9,5 +9,23 @@ services:
       test: ["CMD-SHELL", "wget -qO- http://localhost:7474 || exit 1"]
       interval: 5s
       retries: 30
+
+  # Started with: docker compose --profile app up -d
+  # The model stays in Ollama on the host, where it can use the GPU.
+  api:
+    profiles: [app]
+    build: .
+    ports: ["127.0.0.1:8080:8080"]
+    environment:
+      SILLAGE_OLLAMA_URL: http://host.docker.internal:11434
+      SILLAGE_MODEL: ${SILLAGE_MODEL:-qwen2.5:7b}
+      NEO4J_URI: bolt://neo4j:7687
+      NEO4J_PASSWORD: ${NEO4J_PASSWORD:-sillage-local}
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    # Loading at startup keeps the graph in step with the code.
+    command: sh -c "sillage load && sillage api --host 0.0.0.0"
+    depends_on:
+      neo4j: {condition: service_healthy}
+
 volumes:
   neo4j-data:

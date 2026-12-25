@@ -1,9 +1,9 @@
-"""Runs an agent on the questions and summarises correctness, grounding, cost and latency."""
+"""Runs an agent on the questions and summarises correctness, grounding, tokens and latency."""
 
 from __future__ import annotations
 
-import asyncio
 import re
+import sys
 from collections import Counter
 from dataclasses import dataclass
 from statistics import median, quantiles
@@ -45,17 +45,15 @@ def _keys_in(text: str) -> set[str]:
     return set(re.findall(r"\b[A-Z]{1,4}-\d+\b", text))
 
 
-async def run(
-    agent: Agent, questions: list[Question], store: GraphStore, concurrency: int = 1
-) -> list[Scored]:
-    slots = asyncio.Semaphore(concurrency)
-
-    async def one(question: Question) -> Scored:
-        async with slots:
-            result = await agent.ask(question.text)
-        return Scored(question, result, is_correct(question, result, store))
-
-    return list(await asyncio.gather(*(one(q) for q in questions)))
+async def run(agent: Agent, questions: list[Question], store: GraphStore) -> list[Scored]:
+    """One question at a time: a local model has a single GPU, and latency must mean something."""
+    scored = []
+    for question in questions:
+        result = await agent.ask(question.text)
+        scored.append(Scored(question, result, is_correct(question, result, store)))
+        mark = "ok" if scored[-1].correct else "WRONG"
+        print(f"{question.id:<16} {mark:<6} {result.latency_s:6.1f} s", file=sys.stderr, flush=True)
+    return scored
 
 
 def summarise(scored: list[Scored]) -> dict[str, Any]:
@@ -66,7 +64,6 @@ def summarise(scored: list[Scored]) -> dict[str, Any]:
         v.reason.value for r in results for x in r.first_rejections for v in x.violations
     )
     latencies = [r.latency_s for r in results]
-    costs = [r.usage.cost_usd for r in results]
     categories: dict[str, list[bool]] = {}
     for s in scored:
         categories.setdefault(s.question.category, []).append(s.correct)
@@ -82,10 +79,23 @@ def summarise(scored: list[Scored]) -> dict[str, Any]:
         "statuses": dict(Counter(r.status for r in results)),
         "latency_p50_s": median(latencies),
         "latency_p95_s": quantiles(latencies, n=20)[-1] if len(latencies) > 1 else latencies[0],
-        "cost_per_answer_usd": None if None in costs else sum(costs) / len(costs),
+        "input_tokens_per_answer": sum(r.usage.input_tokens for r in results) / len(results),
+        "output_tokens_per_answer": sum(r.usage.output_tokens for r in results) / len(results),
         "tool_calls_per_answer": sum(len(r.tool_calls) for r in results) / len(results),
         "failures": [
-            {"id": s.question.id, "status": s.result.status, "detail": s.result.detail}
+            {
+                "id": s.question.id,
+                "status": s.result.status,
+                "detail": s.result.detail,
+                "shown": [c.text for c in s.result.claims],
+                "withheld": [
+                    {
+                        "text": r.claim.text,
+                        "reasons": [f"{v.reason}: {v.detail}" for v in r.violations],
+                    }
+                    for r in s.result.withheld
+                ],
+            }
             for s in scored
             if not s.correct
         ],
