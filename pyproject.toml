@@ -1,0 +1,40 @@
+[project]
+name = "sillage"
+version = "0.1.0"
+description = "Food-recall investigation agent whose every cited fact is proven to exist in a knowledge graph"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "mcp",
+    "neo4j",
+    "pydantic>=2",
+    "pyyaml",
+]
+
+[project.optional-dependencies]
+aws = ["anthropic[bedrock]>=1.0", "bedrock-agentcore"]
+observability = ["langfuse"]
+
+[project.scripts]
+sillage = "sillage.cli:main"
+
+[dependency-groups]
+dev = ["pytest", "ruff"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/sillage"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["neo4j: needs a running Neo4j (docker compose up -d)"]
