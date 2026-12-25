@@ -1,0 +1,56 @@
+{
+  "correct_claims": 35,
+  "correct_claims_accepted": 35,
+  "detectable": {
+    "invented_entity": {
+      "tried": 35,
+      "caught": 35
+    },
+    "swapped_entity": {
+      "tried": 35,
+      "caught": 35
+    },
+    "changed_number": {
+      "tried": 21,
+      "caught": 21
+    },
+    "consistent_wrong_total": {
+      "tried": 18,
+      "caught": 18
+    },
+    "changed_date": {
+      "tried": 3,
+      "caught": 3
+    },
+    "reversed_verdict": {
+      "tried": 3,
+      "caught": 3
+    },
+    "reversed_negation": {
+      "tried": 23,
+      "caught": 23
+    },
+    "invented_evidence": {
+      "tried": 29,
+      "caught": 29
+    },
+    "guessed_evidence": {
+      "tried": 35,
+      "caught": 35
+    },
+    "no_evidence": {
+      "tried": 35,
+      "caught": 35
+    }
+  },
+  "blind_spots": {
+    "wrong_verb": {
+      "tried": 18,
+      "caught": 0
+    },
+    "shortened_list": {
+      "tried": 12,
+      "caught": 0
+    }
+  }
+}
