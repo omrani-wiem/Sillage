@@ -1,0 +1,54 @@
+# Ontology of a food-traceability network.
+# Every node, property and relation in the graph must be declared here; loading rejects the rest.
+classes:
+  Supplier:
+    prefix: SUP
+    description: Company that sells raw ingredients.
+    properties: {name: string, city: string, country: string}
+  Ingredient:
+    prefix: ING
+    description: Type of raw material, independent of any delivery.
+    properties: {name: string, allergen: string}
+  RawLot:
+    prefix: L
+    description: One physical delivery of an ingredient, identified by its lot code.
+    properties: {received_on: date, quantity_kg: number}
+  Plant:
+    prefix: PLT
+    description: Factory where batches are produced.
+    properties: {name: string, city: string}
+  Product:
+    prefix: PRD
+    description: Finished product sold in stores.
+    properties: {name: string, shelf_life_days: number}
+  Batch:
+    prefix: B
+    description: One production run of a product.
+    properties: {produced_on: date, units: number}
+  LabTest:
+    prefix: T
+    description: Laboratory measurement on a raw lot. Verdict is compliant or non_compliant.
+    properties: {analyte: string, value: number, limit: number, unit: string, sampled_on: date, verdict: string}
+  Shipment:
+    prefix: S
+    description: Delivery of units from a plant to one store.
+    properties: {shipped_on: date}
+  Store:
+    prefix: ST
+    description: Point of sale.
+    properties: {name: string, city: string}
+  Recall:
+    prefix: R
+    description: Official recall. It covers only the batches it explicitly targets.
+    properties: {opened_on: date, reason: string}
+
+relations:
+  SUPPLIED:      {source: Supplier, target: RawLot}
+  OF_INGREDIENT: {source: RawLot, target: Ingredient}
+  USED_IN:       {source: RawLot, target: Batch, properties: {quantity_kg: number}}
+  MADE_AT:       {source: Batch, target: Plant}
+  OF_PRODUCT:    {source: Batch, target: Product}
+  TESTED_ON:     {source: LabTest, target: RawLot}
+  CARRIED:       {source: Shipment, target: Batch, properties: {units: number}}
+  DELIVERED_TO:  {source: Shipment, target: Store}
+  TARGETS:       {source: Recall, target: Batch}
