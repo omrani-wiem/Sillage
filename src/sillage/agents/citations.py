@@ -99,6 +99,7 @@ class Citations:
     def _expand(self, claim: CitedClaim) -> Claim:
         evidence: list[str] = []
         derivations: list[Derivation] = []
+        lists: list[str] = []
         for source in claim.sources:
             reference = source.strip().strip("[]")
             match = REFERENCE.fullmatch(reference)
@@ -115,6 +116,7 @@ class Citations:
             elif rows and match[2] and 1 <= int(match[2]) <= len(rows):
                 evidence += rows[int(match[2]) - 1]["facts"]
             elif rows and not match[2] and not match[3]:
+                lists.append(payload["result_id"])
                 # A whole result backs the names it lists and the values shared by all its rows.
                 # Other values need their own row, or they could go to the wrong entity.
                 shared = {c for c in rows[0] if c != "facts" and len({r[c] for r in rows}) == 1}
@@ -127,7 +129,10 @@ class Citations:
             else:
                 evidence.append(reference)  # unknown: the verifier will reject it
         return Claim(
-            text=claim.text, evidence=list(dict.fromkeys(evidence)), derivations=derivations
+            text=claim.text,
+            evidence=list(dict.fromkeys(evidence)),
+            derivations=derivations,
+            lists=lists,
         )
 
 

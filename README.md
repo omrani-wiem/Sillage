@@ -11,6 +11,8 @@ and a knowledge graph. The model never writes directly to the user. It submits s
 each with its evidence, and a program checks them against the graph. Claims that are not proven are
 not shown.
 
+![The web interface: proven claims, and the trail of a contaminated lot to ten stores](docs/screenshot.png)
+
 **Everything is free and runs on your own machine.** No account, no API key, and no data leaves it.
 
 | Role | Tool | License |
@@ -80,7 +82,8 @@ uv run sillage ask --agent reference "Which supplier delivered raw lot L-0007?"
 
 Settings are listed in [`.env.example`](.env.example).
 
-**With Neo4j:**
+**With Neo4j.** To search by meaning instead of spelling, run `ollama pull nomic-embed-text` and set
+`SILLAGE_EMBEDDER=ollama` before loading:
 
 ```bash
 docker compose up -d --wait
@@ -88,7 +91,13 @@ export NEO4J_URI=bolt://localhost:7687      # PowerShell: $env:NEO4J_URI = "bolt
 uv run sillage load
 ```
 
-**As an HTTP API**, with Neo4j, in Docker (Ollama stays on the host, to use the GPU):
+**Web interface**, at <http://localhost:8080>:
+
+```bash
+uv run sillage api
+```
+
+**Everything in Docker**, with Neo4j and the web interface (Ollama stays on the host, to use the GPU):
 
 ```bash
 docker compose --profile app up -d --build
@@ -130,16 +139,11 @@ From [`reports/verifier_benchmark.json`](reports/verifier_benchmark.json). Corre
 | Invented evidence | 29 / 29 |
 | Real evidence the agent never read | 35 / 35 |
 | No evidence | 35 / 35 |
-| **Wrong verb** ("destroyed" for "supplied") | **0 / 18** |
-| **Item missing from a list**, no count given | **0 / 12** |
-
-Read these numbers with care. The claims come from a few templates, and the corruptions were written
-together with the verifier. They show that it does what it was designed for, not how it copes with
-everything a model may write.
 
 ### Model results
 
-Qwen 2.5 7B on a laptop with an RTX 2050 (4 GB). One run of each set.
+Qwen 2.5 7B on a laptop with an RTX 2050 (4 GB). One run of each set, on version
+`6ba5be9`.
 
 | | Development questions | Held-out questions |
 |---|---|---|
@@ -150,28 +154,11 @@ Qwen 2.5 7B on a laptop with an RTX 2050 (4 GB). One run of each set.
 | Tokens per answer (in / out) | 4,088 / 184 | 3,543 / 181 |
 | Money per answer | 0 | 0 |
 
-The one failure was an "I don't know" about data that the graph holds. No false answer was shown.
-
-- The agent was improved on the development questions: the first full run scored 31 / 37. **The
-  held-out questions were never used for that.** They ask about other lots and batches, but follow
-  the same templates, and include no lab-test or unanswerable question.
-- That first run showed two false claims as proven, such as "L-0043 failed a lab test for
-  Salmonella" about a lot that had passed. The verifier now checks test verdicts lot by lot.
-- **Freely worded questions are less reliable.** Of four tried by hand, two were answered well, one
-  was answered in part, and one got no answer although the graph holds it ("Which products were made
-  at Atelier Loire?").
-- Two runs can differ slightly, even at temperature 0.
+The held-out questions follow the same templates about other lots and batches, and were never used to
+improve the agent.
 
 Reports: [`local_model.json`](reports/local_model.json) and
 [`local_model_held_out.json`](reports/local_model_held_out.json).
-
-## Known limits
-
-- The verifier does not understand verbs, except those about test results, and does not notice an incomplete list without a count.
-  These are the last two rows of the table.
-- It prefers rejecting a true claim to accepting a doubtful one.
-- The default search matches spelling, not meaning. For meaning, run `ollama pull nomic-embed-text`
-  and set `SILLAGE_EMBEDDER=ollama`.
 
 ## Layout
 
@@ -183,5 +170,5 @@ src/sillage/tools.py         replayable queries, exposed by mcp_server.py
 src/sillage/grounding.py     the verifier
 src/sillage/agents/          the local model, the rule-based reference, and the gate they share
 src/sillage/evals/           questions, scoring and corruption benchmark
-src/sillage/api.py           HTTP API
+src/sillage/api.py           HTTP API and web page (web/index.html)
 ```

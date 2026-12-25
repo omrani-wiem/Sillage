@@ -31,6 +31,9 @@ class Claim(BaseModel):
         default_factory=list, description="Ids of the facts that support the sentence"
     )
     derivations: list[Derivation] = Field(default_factory=list)
+    lists: list[str] = Field(
+        default_factory=list, description="result_id of each query whose rows the sentence lists"
+    )
 
 
 class Answer(BaseModel):

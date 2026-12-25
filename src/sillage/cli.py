@@ -41,7 +41,7 @@ def main(argv: list[str] | None = None) -> int:
     serve = commands.add_parser("serve", help="run the MCP server")
     serve.add_argument("--http", action="store_true", help="streamable HTTP instead of stdio")
     serve.add_argument("--port", type=int, default=8000)
-    api = with_agent("api", "run the HTTP API")
+    api = with_agent("api", "run the web interface and HTTP API")
     api.add_argument("--host", default="127.0.0.1")
     api.add_argument("--port", type=int, default=8080)
 
@@ -152,9 +152,10 @@ def _api(options: argparse.Namespace, settings: Settings) -> int:
     from .api import create_api
     from .service import create_agent
 
-    tracer = Tracer()
-    agent = create_agent(options.agent, settings, open_store(settings), tracer)
-    uvicorn.run(create_api(agent, tracer), host=options.host, port=options.port)
+    store, tracer = open_store(settings), Tracer()
+    agent = create_agent(options.agent, settings, store, tracer)
+    print(f"Open http://localhost:{options.port}")
+    uvicorn.run(create_api(agent, store, tracer), host=options.host, port=options.port)
     return 0
 
 

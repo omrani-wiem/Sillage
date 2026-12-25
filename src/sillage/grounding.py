@@ -6,7 +6,7 @@ the evidence attached to it. When in doubt, the claim is rejected.
 Known limits, measured in the mutation benchmark:
   - verbs are not understood, except those about test results: "X supplied Y" and "X destroyed Y"
     look the same;
-  - an incomplete list is not noticed unless the claim also states a count.
+  - an incomplete list is noticed only if the claim cites the whole result it comes from.
 """
 
 from __future__ import annotations
@@ -35,6 +35,7 @@ class Reason(StrEnum):
     WRONG_DERIVATION = "wrong_derivation"
     UNPROVEN_NEGATION = "unproven_negation"
     WRONG_VERDICT = "wrong_verdict"
+    INCOMPLETE_LIST = "incomplete_list"
 
 
 @dataclass(frozen=True)
@@ -123,7 +124,35 @@ class Verifier:
             if problem:
                 violations.append(problem)
         violations += self._check_verdict(claim)
+        violations += self._check_lists(claim, ledger)
         return violations + self._check_text(claim.text, backing)
+
+    def _check_lists(self, claim: Claim, ledger: Ledger) -> list[Violation]:
+        """A sentence that starts listing the entities of a result must name them all."""
+        text = plain_text(claim.text)
+
+        def is_named(key: str) -> bool:
+            node = self._store.node(key)
+            names = {key, node.label} if node else {key}
+            return any(re.search(rf"(?<!\w){re.escape(plain_text(n))}(?!\w)", text) for n in names)
+
+        violations = []
+        for result_id in claim.lists:
+            if result_id not in ledger.queries:
+                violations.append(Violation(Reason.INCOMPLETE_LIST, f"unknown result {result_id}"))
+                continue
+            rows = self._toolbox.run(*ledger.queries[result_id]).rows
+            columns: dict[str, set[str]] = {}
+            for row in rows:
+                for column, value in row.cells.items():
+                    if isinstance(value, str) and CODE.fullmatch(value):
+                        columns.setdefault(column, set()).add(value)
+            for column, keys in columns.items():
+                missing = sorted(key for key in keys if not is_named(key))
+                if missing and len(keys) - len(missing) >= 2:
+                    detail = f"the list of {column} misses {', '.join(missing)}"
+                    violations.append(Violation(Reason.INCOMPLETE_LIST, detail))
+        return violations
 
     def _check_verdict(self, claim: Claim) -> list[Violation]:
         """Saying that a lot failed or passed needs a test of that very lot with that verdict."""

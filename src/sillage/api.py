@@ -1,22 +1,25 @@
-"""HTTP API: POST /ask {"question": "..."} and GET /health."""
+"""Web interface at /, and the HTTP API behind it: POST /ask, GET /entities, GET /health."""
 
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import FileResponse, JSONResponse
 from starlette.routing import Route
 
 from .agents import Agent
 from .service import to_response
+from .store import GraphStore
 from .telemetry import Tracer
 
 MAX_QUESTION_LENGTH = 2000
+PAGE = Path(__file__).parent / "web" / "index.html"
 
 
-def create_api(agent: Agent, tracer: Tracer) -> Starlette:
+def create_api(agent: Agent, store: GraphStore, tracer: Tracer) -> Starlette:
     async def ask(request: Request) -> JSONResponse:
         try:
             body = await request.json()
@@ -32,9 +35,21 @@ def create_api(agent: Agent, tracer: Tracer) -> Starlette:
         tracer.flush()
         return JSONResponse(to_response(result), 503 if result.status == "failed" else 200)
 
+    async def page(_: Request) -> FileResponse:
+        return FileResponse(PAGE)
+
+    def entities(_: Request) -> JSONResponse:
+        """Names and classes, so that the page can describe the keys found in the evidence."""
+        return JSONResponse({n.key: {"kind": n.kind, "label": n.label} for n in store.all_nodes()})
+
     async def health(_: Request) -> JSONResponse:
         return JSONResponse({"status": "ok"})
 
     return Starlette(
-        routes=[Route("/ask", ask, methods=["POST"]), Route("/health", health, methods=["GET"])]
+        routes=[
+            Route("/", page, methods=["GET"]),
+            Route("/ask", ask, methods=["POST"]),
+            Route("/entities", entities, methods=["GET"]),
+            Route("/health", health, methods=["GET"]),
+        ]
     )

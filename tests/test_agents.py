@@ -7,7 +7,7 @@ from ollama import ChatResponse
 
 from sillage.agents.citations import Citations, CitedAnswer
 from sillage.agents.local import LocalAgent
-from sillage.grounding import Reason, Verifier
+from sillage.grounding import Ledger, Reason, Verifier
 from sillage.mcp_server import create_server
 from sillage.telemetry import Tracer
 from sillage.tools import Toolbox
@@ -213,3 +213,24 @@ def test_proven_claims_survive_when_the_model_gives_up(ask):
     result, _ = ask(LOOKUP, DONE, mixed, final(status="insufficient_data"))
     assert result.status == "answered" and len(result.withheld) == 1
     assert [c.text for c in result.claims] == ["Lot L-0007 was tested."]
+
+
+def test_a_list_that_forgets_an_entity_is_rejected(store):
+    """The model once announced ten stores and named nine."""
+    trace = Toolbox(store).trace_forward("L-0007")
+    book, ledger, verifier = Citations(), Ledger(), Verifier(store)
+    book.register(trace.payload())
+    ledger.record(trace.payload())
+    stores = sorted({row.cells["store"] for row in trace.rows})
+
+    def check(names):
+        text = f"Goods made with L-0007 reached {', '.join(names)}."
+        cited = CitedAnswer.model_validate(
+            {"status": "answered", "claims": [{"text": text, "sources": ["Q1"]}]}
+        )
+        return verifier.check(book.expand(cited).claims[0], ledger)
+
+    assert check(stores) == []
+    assert check([store.node(stores[0]).label, *stores[1:]]) == []
+    (violation,) = check([s for s in stores if s != "ST-004"])
+    assert violation.reason == Reason.INCOMPLETE_LIST and "ST-004" in violation.detail

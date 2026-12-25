@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sillage</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M3 22c7 0 7-12 14-12s6 8 12 8' fill='none' stroke='%230d5c63' stroke-width='4' stroke-linecap='round'/></svg>">
+<style>
+:root {
+  --ground: #edf2f3; --sheet: #ffffff; --ink: #10272d; --muted: #546a71; --line: #c9d6d9;
+  --sea: #0d5c63; --sea-soft: #d8e9ea; --alert: #b5401f; --alert-soft: #f8e5de;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ground: #0c1a1e; --sheet: #13262b; --ink: #e4eef0; --muted: #9bb0b6; --line: #2b444b;
+    --sea: #6cc5cc; --sea-soft: #1b3b41; --alert: #f0906f; --alert-soft: #3d2219;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--ground); color: var(--ink);
+  font: 16px/1.55 "Segoe UI", system-ui, sans-serif; }
+main { max-width: 1040px; margin: 0 auto; padding: 40px 20px 72px; }
+h1 { margin: 0; font-size: 34px; font-weight: 650; letter-spacing: -.02em; }
+.lead { margin: 4px 0 28px; color: var(--muted); max-width: 62ch; }
+form { display: flex; gap: 10px; }
+input { flex: 1; min-width: 0; padding: 13px 15px; font: inherit; color: inherit;
+  background: var(--sheet); border: 1px solid var(--line); border-radius: 6px; }
+button { font: inherit; cursor: pointer; }
+.go { padding: 0 24px; border: 0; border-radius: 6px; background: var(--sea); color: var(--ground);
+  font-weight: 600; }
+.go:disabled { opacity: .55; cursor: wait; }
+:focus-visible { outline: 3px solid var(--sea); outline-offset: 2px; }
+.examples { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 14px 0 0; padding: 0; list-style: none; }
+.examples button { padding: 2px 0; border: 0; background: none; color: var(--sea); font-size: 14.5px;
+  text-align: left; text-decoration: underline; text-underline-offset: 3px; }
+.examples button:disabled { opacity: .55; cursor: wait; }
+#result { margin-top: 32px; }
+.notice { padding: 14px 16px; background: var(--sheet); border-radius: 6px; }
+.notice.bad { background: var(--alert-soft); color: var(--alert); }
+.claim { background: var(--sheet); border-radius: 6px; padding: 18px 20px; margin-bottom: 12px; }
+.claim p { margin: 0; font-size: 19px; line-height: 1.45; overflow-wrap: anywhere; }
+.code { font-family: var(--mono); font-size: .88em; padding: 1px 5px; border-radius: 4px;
+  background: var(--sea-soft); cursor: help; white-space: nowrap; }
+details { margin-top: 10px; color: var(--muted); font-size: 14.5px; }
+summary { cursor: pointer; }
+details ul { margin: 8px 0 0; padding-left: 18px; }
+details li { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
+h2 { margin: 30px 0 10px; font-size: 18px; }
+.trail { overflow-x: auto; background: var(--sheet); border-radius: 6px; padding: 8px; }
+.trail svg { display: block; width: 100%; height: auto; }
+.trail text { font: 12.5px var(--mono); fill: var(--ink); }
+.trail .head { font: 600 13px "Segoe UI", system-ui, sans-serif; fill: var(--muted); }
+.trail .sub { font: 11.5px "Segoe UI", system-ui, sans-serif; fill: var(--muted); }
+.trail rect { fill: var(--sea-soft); }
+.trail .warn rect { fill: var(--alert-soft); }
+.trail path { fill: none; stroke: var(--sea); stroke-width: 1.6; opacity: .45; }
+.metrics { margin: 18px 0 0; color: var(--muted); font-size: 14.5px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Sillage</h1>
+  <p class="lead">Ask about a food recall. Only claims proven by the traceability graph are shown,
+    each with its evidence.</p>
+  <form id="form">
+    <input id="question" aria-label="Your question" maxlength="2000" autocomplete="off" required
+      placeholder="Which stores received goods made with raw lot L-0007?">
+    <button class="go">Ask</button>
+  </form>
+  <ul class="examples" id="examples"></ul>
+  <section id="result" aria-live="polite"></section>
+</main>
+<script>
+const EXAMPLES = [
+  "Which supplier delivered raw lot L-0007?",
+  "Which stores received goods made with raw lot L-0007, and how many are there?",
+  "Which batches made with raw lot L-0007 are not covered by any recall?",
+  "Which raw lots failed a lab test for Salmonella?",
+  "How many units of batch B-0009 were shipped in total?",
+  "What is the retail price of the Salmon Quiche?",
+];
+// Goods flow from left to right. Tests and recalls sit one column before what they concern.
+const COLUMNS = {Supplier: 0, LabTest: 0, RawLot: 1, Recall: 1, Batch: 2, Ingredient: 2,
+  Shipment: 3, Product: 3, Plant: 3, Store: 4};
+const TITLES = ["Suppliers and tests", "Raw lots and recalls", "Batches", "Shipments", "Stores"];
+const CODE = /\b[A-Z]{1,4}-\d+\b/g;
+const $ = id => document.getElementById(id);
+let entities = {};
+fetch("/entities").then(r => r.json()).then(data => { entities = data; }).catch(() => {});
+
+function el(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+function svg(tag, attributes, text) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attributes)) node.setAttribute(k, v);
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+const describe = key => {
+  const e = entities[key];
+  return e ? (e.label === key ? e.kind : `${e.kind}: ${e.label}`) : "";
+};
+
+function sentence(text) {
+  const p = el("p");
+  let end = 0;
+  for (const match of text.matchAll(CODE)) {
+    p.append(text.slice(end, match.index));
+    const code = el("span", match[0], "code");
+    code.title = describe(match[0]);
+    p.append(code);
+    end = match.index + match[0].length;
+  }
+  p.append(text.slice(end));
+  return p;
+}
+
+function claimCard(claim) {
+  const card = el("article", undefined, "claim");
+  card.append(sentence(claim.text));
+  const details = el("details"), list = el("ul");
+  const checks = claim.derivations.map(d => `${d.op}(${d.column}) recomputed = ${d.value}`);
+  const lines = [...claim.evidence, ...checks];
+  details.append(el("summary", `Evidence (${lines.length})`));
+  for (const line of lines) list.append(el("li", line));
+  details.append(list);
+  card.append(details);
+  return card;
+}
+
+function trail(claims) {
+  const edges = new Map();
+  for (const id of claims.flatMap(c => c.evidence)) {
+    const parts = id.split("#")[0].split(">");
+    if (parts.length === 3) edges.set(parts.join(">"), parts);
+  }
+  const columns = [[], [], [], [], []], seen = new Set();
+  for (const [source, , target] of edges.values())
+    for (const key of [source, target])
+      if (!seen.has(key) && entities[key]) {
+        seen.add(key);
+        columns[COLUMNS[entities[key].kind]].push(key);
+      }
+  if (!seen.size) return null;
+  const step = 200, boxW = 150, boxH = 38, gap = 10, top = 38;
+  const tallest = Math.max(...columns.map(c => c.length));
+  const height = top + tallest * (boxH + gap) + 8;
+  const used = columns.flatMap((keys, c) => keys.length ? [c] : []);
+  const left = used[0] * step, width = Math.max((used.at(-1) - used[0] + 1) * step, 600);
+  const root = svg("svg", {viewBox: `${left} 0 ${width} ${height}`,
+    style: `min-width:${width * .75}px;max-width:${width}px`, role: "img",
+    "aria-label": "Trail of the goods cited as evidence"});
+  const at = {};
+  columns.forEach((keys, c) => {
+    // Place each box near the ones it is linked to on its left, to limit crossings.
+    const rank = key => {
+      const linked = [...edges.values()].filter(e => e[0] === key || e[2] === key)
+        .map(e => at[e[0] === key ? e[2] : e[0]]).filter(Boolean).map(p => p[1]);
+      return linked.length ? linked.reduce((a, b) => a + b) / linked.length : 0;
+    };
+    const ranks = new Map(keys.map(key => [key, rank(key)]));
+    keys.sort((a, b) => ranks.get(a) - ranks.get(b) || a.localeCompare(b));
+    const start = top + (tallest - keys.length) * (boxH + gap) / 2;
+    keys.forEach((key, i) => { at[key] = [c * step + 25, start + i * (boxH + gap)]; });
+    if (keys.length) root.append(svg("text", {x: c * step + 25, y: 20, class: "head"}, TITLES[c]));
+  });
+  for (const [source, relation, target] of edges.values()) {
+    if (!at[source] || !at[target]) continue;
+    const [a, b] = at[source][0] <= at[target][0] ? [source, target] : [target, source];
+    const x1 = at[a][0] + boxW, y1 = at[a][1] + boxH / 2, x2 = at[b][0], y2 = at[b][1] + boxH / 2;
+    const middle = (x1 + x2) / 2;
+    const path = svg("path", {d: `M${x1} ${y1}C${middle} ${y1} ${middle} ${y2} ${x2} ${y2}`});
+    path.append(svg("title", {}, `${source} ${relation} ${target}`));
+    root.append(path);
+  }
+  for (const [key, [x, y]] of Object.entries(at)) {
+    const {kind, label} = entities[key];
+    const group = svg("g", {class: ["LabTest", "Recall"].includes(kind) ? "warn" : ""});
+    group.append(svg("title", {}, `${key} ${describe(key)}`));
+    group.append(svg("rect", {x, y, width: boxW, height: boxH, rx: 5}));
+    const named = label !== key;
+    group.append(svg("text", {x: x + 10, y: y + (named ? 16 : 24)}, key));
+    if (named) {
+      const short = label.length > 23 ? label.slice(0, 22) + "…" : label;
+      group.append(svg("text", {x: x + 10, y: y + 31, class: "sub"}, short));
+    }
+    root.append(group);
+  }
+  const box = el("div", undefined, "trail");
+  box.append(root);
+  return box;
+}
+
+function show(answer) {
+  const out = $("result");
+  out.replaceChildren();
+  if (answer.status === "failed") {
+    out.append(el("div", `No answer: ${answer.detail}`, "notice bad"));
+    return;
+  }
+  if (!answer.claims.length)
+    out.append(el("div", "No proven answer found in the graph, so nothing is stated.", "notice"));
+  else if (answer.status !== "answered")
+    out.append(el("p", "Partial answer. This is what could be proven:"));
+  answer.claims.forEach(claim => out.append(claimCard(claim)));
+  const picture = trail(answer.claims);
+  if (picture) out.append(el("h2", "Trail in the graph"), picture);
+  const m = answer.metrics, tokens = m.input_tokens + m.output_tokens;
+  const parts = [`${m.latency_s.toFixed(1)} s`, `${m.tool_calls} graph ${m.tool_calls === 1 ? "query" : "queries"}`,
+    `${tokens.toLocaleString("en")} tokens`];
+  if (answer.withheld_claims) parts.push(`${answer.withheld_claims} unproven claims withheld`);
+  out.append(el("p", parts.join(", "), "metrics"));
+}
+
+async function ask(question) {
+  const buttons = document.querySelectorAll("button"), started = Date.now();
+  buttons.forEach(b => { b.disabled = true; });
+  const wait = el("div", undefined, "notice");
+  $("result").replaceChildren(wait);
+  const tick = () => {
+    const seconds = Math.round((Date.now() - started) / 1000);
+    wait.textContent = `Querying the graph and checking each claim: ${seconds} s. ` +
+      "The model runs on this computer and usually needs 10 to 60 seconds, sometimes longer.";
+  };
+  tick();
+  const timer = setInterval(tick, 1000);
+  try {
+    const response = await fetch("/ask", {method: "POST",
+      headers: {"Content-Type": "application/json"}, body: JSON.stringify({question})});
+    const answer = await response.json();
+    show(answer.error ? {status: "failed", detail: answer.error} : answer);
+  } catch {
+    show({status: "failed", detail: "the server did not reply. Is it still running?"});
+  } finally {
+    clearInterval(timer);
+    buttons.forEach(b => { b.disabled = false; });
+  }
+}
+
+$("form").addEventListener("submit", event => {
+  event.preventDefault();
+  const question = $("question").value.trim();
+  if (question) ask(question);
+});
+for (const example of EXAMPLES) {
+  const item = el("li"), button = el("button", example);
+  button.type = "button";
+  button.addEventListener("click", () => { $("question").value = example; ask(example); });
+  item.append(button);
+  $("examples").append(item);
+}
+</script>
+</body>
+</html>
